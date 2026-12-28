@@ -48,9 +48,36 @@ def clean(value):
 
 class Screen:
     def __init__(self, width, height):
+        self.targets = []
+        self.wheel = False
         self.w = max(1, width - 1)
         self.h = max(1, height)
         self.lines = [[(' ', INK, BASE, False)] * self.w for _ in range(self.h)]
+
+    def target(self,x,y,width,height,key):
+        if key:
+            self.targets.append((x,y,width,height,key))
+
+    def mouse(self,button,x,y):
+        if button in (64,65) and self.wheel:
+            return 'up' if button==64 else 'down'
+        if button==0:
+            for a,b,w,h,key in reversed(self.targets):
+                if a<=x<a+w and b<=y<b+h:
+                    return key
+        return ''
+
+    def toolbar(self,top,entries):
+        space = self.w-4-sum(len(label) for label,key in entries)
+        x = 2
+        y = top+(self.h-top-1)//2
+        for i,(label,key) in enumerate(entries):
+            if i:
+                x += space*i//(len(entries)-1) - space*(i-1)//(len(entries)-1)
+            self.put(x,y,label,MUTED,BAR)
+            self.put(x,y,label[0],MINT,BAR,True)
+            self.target(x,top,len(label),self.h-top,key)
+            x += len(label)
 
     def put(self, x, y, text, fg=INK, bg=BASE, bold=False, limit=None):
         if not 0 <= y < self.h or x < 0:
@@ -116,6 +143,7 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
         s.put(0,0,'GyroLab   /   Resize to 52 × 16', MINT)
         s.put(0,1,'Q  Quit', MUTED)
         return s
+    s.wheel = True
     tight = h < 22
     left = max(19, min(32, w//4))
     top = 2 if tight else 3
@@ -137,6 +165,7 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
         active = i == sika
         s.put(x,line,('▸ ' if active else '  ')+name+' ',BASE if active else MUTED,
               PURPLE if active else BAR,active)
+        s.target(x,0,12,top,'tab' if not active else None)
         x += 13
     if w >= 74:
         status = '● Bluetooth' if found else ('● USB' if devices else '○ No device')
@@ -160,6 +189,7 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
         if left >= 23:
             s.put(5,y,ICONS[idx],BASE if active else PURPLE,bg,True)
         s.put(7 if left >= 23 else 4,y,label,BASE if active else INK,bg,active)
+        s.target(1,y,left-2,1,str(idx+1))
         y += 2 if roomy else 1
     if y <= end-3:
         s.put(2,end-3,'QUICK LAUNCH',DIM,NAV,True)
@@ -172,6 +202,7 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
     aw = w-art_x
     ah = foot-top if split else max(5,foot-top-(8 if tight else 9))
     ah -= 2
+    s.target(art_x,top,aw,ah+1,'g')
     if ah >= 5:
         for a,b,ch,c in project(aw,ah,frame):
             s.put(art_x+a,top+b,ch,c)
@@ -218,13 +249,18 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
             s.put(x,row+2,'CONTROLLER',DIM,BASE,True)
             s.put(x,row+3,'Switch HID detected' if found else 'Waiting for Switch HID',MINT if found else WARN)
             s.put(x,row+4,'G  Test gyro and buttons',MUTED)
+            s.target(x,row+4,24,1,'g')
+    s.target(x,end-1,cw,1,'enter')
     s.fill(x,end-1,cw,1,accent if not warning else BAR)
     s.put(x+1,end-1,'ENTER  '+title,BASE if not warning else WARN,accent if not warning else BAR,True,limit=cw-1)
     s.fill(0,foot,w,h-foot,BAR)
-    keys = '↑↓ Move  Tab Mode  G Gyro  P Art  ? Help  Q Quit'
-    if w>=78:
-        keys = '↑↓ Move   Tab Profile   G Gyro   R Scan   P '+('Play' if paused else 'Pause')+'    ? Help    Q Quit'
-    s.put(2,foot if tight else foot+1,keys,MUTED,BAR,limit=w-2)
+    entries = [('G Gyro','g'),('R Scan','r'),('P Play' if paused else 'P Pause','p'),
+               ('? Help','?'),('Q Quit','q')]
+    if w>=65:
+        entries.insert(0,('Tab Profile','tab'))
+    if w>=80:
+        entries.insert(0,('↑↓ Move',None))
+    s.toolbar(foot,entries)
     if dialog:
         overlay(s, dialog)
     return s
@@ -235,6 +271,8 @@ def render(width,height,selected,info,**kwargs):
 
 
 def overlay(s, dialog):
+    s.targets.clear()
+    s.wheel = False
     title, body, hint, color = dialog
     width = min(s.w-4, max(48, s.w*2//3))
     lines = []
@@ -249,10 +287,29 @@ def overlay(s, dialog):
     s.put(x+3,y+1,title,color,PANEL,True,limit=width-6)
     for i,line in enumerate(lines):
         s.put(x+3,y+3+i,line,INK,PANEL,limit=width-6)
-    s.put(x+3,y+height-2,hint,color,PANEL,True,limit=width-5)
+    col = x+3
+    for label in hint.split('    '):
+        key = {'Enter':'enter','Esc':'esc','Y':'y'}.get(label.split()[0])
+        s.put(col,y+height-2,label,color,PANEL,True,limit=x+width-col-1)
+        s.target(col,y+height-2,len(label),1,key)
+        col += len(label)+4
 
 
-def read_key(timeout):
+def mouse_key(seq,view):
+    if view is None or shutil.get_terminal_size() != (view.w+1,view.h):
+        return ''
+    if seq.startswith(b'\x1b[<') and seq.endswith(b'M'):
+        try:
+            button,col,row = map(int,seq[3:-1].split(b';'))
+        except ValueError:
+            return ''
+        return view.mouse(button,col-1,row-1)
+    if seq.startswith(b'\x1b[M') and len(seq)==6:
+        return view.mouse(seq[3]-32,seq[4]-33,seq[5]-33)
+    return ''
+
+
+def read_key(timeout,view=None):
     fd = sys.stdin.fileno()
     if not select.select([fd], [], [], timeout)[0]:
         return ''
@@ -263,10 +320,16 @@ def read_key(timeout):
         if select.select([fd], [], [], .035)[0]:
             ch += os.read(fd, 1)
             if ch in (b'\x1b[', b'\x1bO'):
-                while len(ch)<10 and select.select([fd], [], [], .035)[0]:
+                while len(ch)<40 and select.select([fd], [], [], .035)[0]:
                     ch += os.read(fd, 1)
+                    if ch.startswith(b'\x1b[M'):
+                        if len(ch)==6:
+                            break
+                        continue
                     if 64 <= ch[-1] <= 126:
                         break
+        if ch.startswith((b'\x1b[<', b'\x1b[M')):
+            return mouse_key(ch,view)
         return {b'A':'up', b'B':'down', b'C':'right', b'D':'left'}.get(ch[-1:], 'esc')
     if ch in (b'\r', b'\n'):
         return 'enter'
@@ -380,7 +443,7 @@ def live_screen(width,height,sensor,now,still=False):
     for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed):
         s.put(x+a,y+b,ch,DIM if stale else color)
     s.fill(0,h-2,w,2,BAR)
-    s.put(2,h-2,'C Center   R Reset peaks   P Model   Q Back',MUTED,BAR)
+    s.toolbar(h-2,[('C Center','c'),('R Reset peaks','r'),('P Model','p'),('Q Back','q')])
     return s
 
 
@@ -395,7 +458,7 @@ def live():
             view = live_screen(*dims,sensor,time.clock_gettime(time.CLOCK_MONOTONIC),still)
             old = draw(view,old,dims!=size)
             size = dims
-            k = read_key(.032).lower()
+            k = read_key(.032,view).lower()
             if k in ('esc','q','g'):
                 return
             if k=='c':
@@ -418,7 +481,7 @@ def menu(snapshot, controllers, test=False):
     dirty = True
     try:
         tty.setcbreak(fd, termios.TCSANOW)
-        print(ESC+'?1049h'+ESC+'?25l',end='',flush=True)
+        print(ESC+'?1049h'+ESC+'?25l'+ESC+'?1006h'+ESC+'?1000h',end='',flush=True)
         if test:
             return live()
         while True:
@@ -453,7 +516,7 @@ def menu(snapshot, controllers, test=False):
                     if animate:
                         frame = (frame+1)%64
                     paint_due = now+.125
-            k = read_key(max(0, paint_due-time.monotonic()) if animate or mode == 'busy' else .25)
+            k = read_key(max(0, paint_due-time.monotonic()) if animate or mode == 'busy' else .25,view)
             if not k or mode == 'busy':
                 continue
             dirty = True
@@ -503,7 +566,7 @@ def menu(snapshot, controllers, test=False):
                     size = None
                 elif k == '?':
                     mode = 'notice'
-                    dialog = ('Keyboard shortcuts','↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
+                    dialog = ('Keyboard shortcuts','Click a row, then its action button.\n↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
                 elif k == 'enter':
                     warning = readiness(info,index)
                     if warning:
@@ -537,4 +600,4 @@ def menu(snapshot, controllers, test=False):
                 mode,dialog = 'notice',('Action stopped',str(error),'Enter  Back',HOT)
     finally:
         termios.tcsetattr(fd,termios.TCSADRAIN,saved)
-        print(RESET+ESC+'?25h'+ESC+'?1049l',end='',flush=True)
+        print(ESC+'?1000l'+ESC+'?1006l'+RESET+ESC+'?25h'+ESC+'?1049l',end='',flush=True)

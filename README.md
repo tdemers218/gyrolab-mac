@@ -58,6 +58,7 @@ This macOS preview uses Xcode Command Line Tools to compile a temporary IOKit re
 
 Run `./gyrolab` in Terminal. Resize the window while it runs. Wide terminals show the controller alongside the selected action, and smaller windows stack them. The home screen runs a demo animation. Press **G** for a live preview.
 
+- In terminals with mouse reporting enabled, click a sidebar row to select it or scroll to move the selection. Click the Enter bar to run it. Click the controller to open Motion Lab. Profile tabs, footer shortcuts and dialog buttons are clickable too.
 - Use ↑ ↓ or 1–6 to select an action and Enter to run it. Build, setup and restore ask for confirmation.
 - Use Tab or ← → to switch between CrossOver and experimental Sikarugir.
 - Devices refresh every three seconds. Press R to rescan the installation too. Choose **Controllers** to inspect HID identifiers.
