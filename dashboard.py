@@ -1,4 +1,5 @@
 """Full-screen terminal workspace. The renderer has no terminal side effects."""
+import math
 import os
 import select
 import shutil
@@ -13,7 +14,8 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from controller_art import DOT, project
+from controller_art import DOT, project, MODELS
+from aiming import MODES, RADIUS, LIMIT
 
 ESC = '\033['
 RESET = ESC + '0m'
@@ -136,7 +138,7 @@ def readiness(info, selected):
     return ''
 
 
-def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
+def layout(width, height, selected, info, frame=0, paused=False, dialog=None, model=0):
     s = Screen(width,height)
     w,h = s.w,s.h
     if w < 51 or h < 16:
@@ -204,7 +206,7 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
     ah -= 2
     s.target(art_x,top,aw,ah+1,'g')
     if ah >= 5:
-        for a,b,ch,c in project(aw,ah,frame):
+        for a,b,ch,c in project(aw,ah,frame,model=model):
             s.put(art_x+a,top+b,ch,c)
         if aw >= 52 and ah >= 10:
             for a,b,ch in [(2,1,'╭'),(aw-4,1,'╮'),(2,ah-2,'╰'),(aw-4,ah-2,'╯')]:
@@ -261,6 +263,7 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
     if w>=80:
         entries.insert(0,('↑↓ Move',None))
     s.toolbar(foot,entries)
+    model_tag(s,2,top-1,model)
     if dialog:
         overlay(s, dialog)
     return s
@@ -328,6 +331,8 @@ def read_key(timeout,view=None):
                         continue
                     if 64 <= ch[-1] <= 126:
                         break
+        if ch in (b'\x1b[I',b'\x1b[O'):
+            return 'focus' if ch.endswith(b'I') else 'blur'
         if ch.startswith((b'\x1b[<', b'\x1b[M')):
             return mouse_key(ch,view)
         return {b'A':'up', b'B':'down', b'C':'right', b'D':'left'}.get(ch[-1:], 'esc')
@@ -407,38 +412,85 @@ class Job:
             self.log.close()
 
 
+def model_tag(s,x,y,model):
+    label = 'M  '+MODELS[model]+' ›'
+    s.put(x,y,label,PURPLE,BAR,True)
+    s.target(x,y,len(label),1,'m')
+
+
 def aim_panel(s,width,bottom,sensor,stale):
-    """Draw at 2x4 dot resolution so small corrections are visible."""
-    s.put(2,2,'GYRO AIM',PURPLE,BASE,True)
-    s.put(width-20,2,f'−   {sensor.gain:.2f}×   +',MINT,BASE,True)
-    s.target(width-21,2,3,1,'-')
-    s.target(width-9,2,3,1,'+')
+    playing = sensor.target is not None
+    s.put(2,2,'TARGETS' if playing else 'AIM',PURPLE,BASE,True)
+    scale = sensor.mode in (1,2)
+    label = f'{sensor.speed:.0f}°/s' if scale else f'{sensor.gain:.2f}×'
+    if playing:
+        s.put(width-21,2,f'Best {sensor.best.get(MODES[sensor.mode],0):>3}   {MODES[sensor.mode]}',PURPLE)
+    else:
+        s.put(width-20,2,f'−   {label:>6}  +',MINT,BASE,True)
+        s.target(width-21,2,3,1,'-')
+        s.target(width-9,2,3,1,'+')
     x,y = 2,3
     w,h = width-4,bottom-y
     s.fill(x,y,w,h,PANEL)
+    cx,cy = w,h*2
+    # Use one angular scale for both axes. Keep 1 dot/degree on larger screens.
+    unit = min(2. if playing else 1.,(cx-1)/(LIMIT[0]+4),(cy-1)/(LIMIT[1]+4))
+    def pixel(dx,dy):
+        return cx+round(dx*unit),cy+round(dy*unit)
     for j in range(1,h,2):
         for i in range(w//2%4,w,4):
             s.put(x+i,y+j,'·','494463',PANEL)
     for i,j,ch in [(0,0,'╭'),(w-1,0,'╮'),(0,h-1,'╰'),(w-1,h-1,'╯')]:
         s.put(x+i,y+j,ch,DIM,PANEL)
-    cx,cy = w,h*2
-    radius = min(7,cx-1,cy-1)
-    dx,dy = sensor.aim
-    u = cx+round(dx*(cx-radius-1))
-    v = cy+round(dy*(cy-radius-1))
     points = {}
-    def dot(a,b):
+    def dot(a,b,ink):
+        if not (0<=a<2*w and 0<=b<4*h):
+            return
         pos = a//2,b//4
-        points[pos] = points.get(pos,0) | DOT[a%2][b%4]
-    for dist in range(3,radius+1):
-        for sign in (-1,1):
-            dot(u+sign*dist,v)
-            dot(u,v+sign*dist)
-    dot(u,v)
-    s.put(x+w//2,y+h//2,'◎',DIM,PANEL)
+        mask = points.get(pos,(0,None))[0]
+        points[pos] = mask | DOT[a%2][b%4],ink
+    if playing:
+        tx,ty = pixel(*sensor.target)
+        for i in range(32):
+            angle = i*math.pi/16
+            r = max(1,RADIUS*unit)
+            dot(tx+round(r*math.cos(angle)),ty+round(r*math.sin(angle)),HOT)
+    else:
+        s.put(x+w//2,y+h//2,'◎',DIM,PANEL)
+    u,v = pixel(*sensor.degrees)
     color = DIM if stale else ('fff44f' if 'ZR' in sensor.buttons else MINT)
-    for (i,j),mask in points.items():
-        s.put(x+i,y+j,chr(0x2800+mask),color,PANEL,True)
+    for dist in range(2,max(4,round(6*unit))):
+        for sign in (-1,1):
+            dot(u+sign*dist,v,color)
+            dot(u,v+sign*dist,color)
+    dot(u,v,color)
+    for (i,j),(mask,ink) in points.items():
+        s.put(x+i,y+j,chr(0x2800+mask),ink,PANEL,True)
+
+
+def settings_panel(s,a):
+    rows = [('Gyro multiplier',f'{a.gain:.2f}×','-','+'),
+            ('Stick speed',f'{a.speed:.0f}°/s','[',']'),
+            ('Response exponent',f'{a.curve:.2f}',',','.'),
+            ('Outer stick boost',f'{a.boost:.0%}',';', "'")]
+    width = min(64,s.w-2)
+    x,y = (s.w-width)//2,(s.h-14)//2
+    s.targets.clear()
+    s.fill(x,y,width,14,PANEL)
+    s.put(x+2,y+1,'SENSITIVITY    /    '+MODES[a.mode],MINT,PANEL,True)
+    for i,(label,value,lo,hi) in enumerate(rows):
+        row = y+3+i
+        s.put(x+2,row,label,INK,PANEL)
+        s.put(x+width-23,row,value.rjust(8),MINT,PANEL)
+        for col,key in ((x+width-12,lo.strip()),(x+width-7,hi)):
+            s.put(col,row,' '+key+' ',BASE,PURPLE,True)
+            s.target(col,row,3,1,key)
+    s.put(x+2,y+8,'Yaw     Physical       Simulated',DIM,PANEL)
+    s.put(x+2,y+9,f'        {a.physical[0]:+8.1f}°      {a.turn[0]:+8.1f}°',INK,PANEL)
+    s.put(x+2,y+10,f'Pitch   {a.physical[1]:+8.1f}°      {a.turn[1]:+8.1f}°',INK,PANEL)
+    s.put(x+2,y+11,'C Zero    I Input    S Done',MINT,PANEL,True)
+    for off,key in ((2,'c'),(12,'i'),(23,'s')):
+        s.target(x+off,y+11,7,1,key)
 
 
 def live_screen(width,height,sensor,now,still=False):
@@ -452,11 +504,20 @@ def live_screen(width,height,sensor,now,still=False):
     s.fill(0,0,w,2,BAR)
     s.put(2,0,'◈  MOTION LAB',PURPLE,BAR,True)
     s.put(w-len(state)-2,0,state,WARN if stale or state=='No IMU data' else MINT,BAR,True)
+    playing = sensor.target is not None
+    if not playing:
+        model_tag(s,2,1,sensor.model)
+    else:
+        s.put(2,1,'Hit the pink ring with ZR',HOT,BAR)
+    actions = [(20,'I '+MODES[sensor.mode],'i'),(30,'S Tune','s'),(38,'B Stop' if playing else 'B Train','b')]
+    for pos,label,key in actions[-1:] if playing else actions:
+        s.put(pos,1,label,MINT if key=='b' else MUTED,BAR,True)
+        s.target(pos,1,len(label),1,key)
     split = w>=86
     left = max(38,w*42//100) if split else w
-    if sensor.show_aim:
-        by = h-6 if split else max(7,h//2-1)
-        aim_panel(s,left,by,sensor,stale)
+    if sensor.show_aim or playing:
+        by = h-3 if playing else (h-6 if split else max(7,h//2-1))
+        aim_panel(s,w if playing else left,by,sensor,stale)
     else:
         y = max(3,(h-10)//2) if split else 2
         s.put(2,y,'GYRO    /    approx °/s',DIM)
@@ -475,61 +536,131 @@ def live_screen(width,height,sensor,now,still=False):
         by = y+(7 if split else 4)
     s.put(2,by,'INPUT   '+('—' if stale else ' '.join(sensor.buttons) or 'Press a button'),
           'fff44f' if sensor.buttons and not stale else MINT,limit=left-2)
-    x,y = (left,2) if split else (0,by+1)
-    pose = tuple(round(max(-1.15,min(1.15,v)),2) for v in sensor.pose) if not still else (0,0,0)
-    pressed = () if stale else tuple(k for k,t in sensor.lit.items() if now<t)
-    sticks = (0,0,0,0) if stale else sensor.sticks
-    if split and by+3 < h-2:
-        for i,key in enumerate(('ZL','ZR','L','R')):
-            lit = key in pressed
-            s.put(2+(i%2)*12,by+2+i//2,('● ' if lit else '○ ')+key,
-                  'fff44f' if lit else (HOT if i<2 else MINT))
-    for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed,sticks=sticks):
-        s.put(x+a,y+b,ch,DIM if stale else color)
+    if playing:
+        seconds = max(0,math.ceil(sensor.deadline-now))
+        msg = f'{seconds:02}s   {sensor.hits}/{sensor.shots} hits    ZR Fire    B Stop'
+        s.fill(0,by,w,1,BASE)
+        s.put(2,by,msg,MINT,BASE,True)
+    else:
+        if sensor.result and sensor.show_aim:
+            s.fill(0,by,left,1,BASE)
+            s.put(2,by,sensor.result,HOT,BASE,True,limit=left-2)
+        x,y = (left,2) if split else (0,by+1)
+        pose = tuple(round(max(-1.15,min(1.15,v)),2) for v in sensor.pose) if not still else (0,0,0)
+        pressed = () if stale else tuple(k for k,t in sensor.lit.items() if now<t)
+        sticks = (0,0,0,0) if stale else sensor.sticks
+        if split and by+3 < h-2:
+            for i,key in enumerate(('ZL','ZR','L','R')):
+                lit = key in pressed
+                s.put(2+(i%2)*12,by+2+i//2,('● ' if lit else '○ ')+key,
+                      'fff44f' if lit else (HOT if i<2 else MINT))
+        for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed,sticks=sticks,model=sensor.model):
+            s.put(x+a,y+b,ch,DIM if stale else color)
     s.fill(0,h-2,w,2,BAR)
     entries = [('C Center','c'),('A Auto '+('on' if sensor.auto else 'off'),'a'),
                ('T Axes' if sensor.show_aim else 'T Aim','t'),('R Peaks','r'),('P Model','p'),('Q Back','q')]
     if w<54:
         entries[0] = ('C Zero','c')
         entries[1] = ('A On' if sensor.auto else 'A Off','a')
+    if playing:
+        entries = [('C Center','c'),('B Stop','b'),('Q Back','q')]
     s.toolbar(h-2,entries)
+    if sensor.options:
+        settings_panel(s,sensor)
     return s
 
 
-def live():
+def live(model=0):
     from motion import reader
     old,size = [],None
     still = reduced_motion()
-    with reader() as poll:
+    remaining = None
+    preferences = {'model':model}
+    while True:
+        with reader() as poll:
+            while True:
+                sensor = poll()
+                if preferences:
+                    vars(sensor).update(preferences)
+                    if remaining is not None:
+                        sensor.deadline = time.clock_gettime(time.CLOCK_MONOTONIC)+remaining
+                        remaining = None
+                    preferences = None
+                sensor.finish(time.clock_gettime(time.CLOCK_MONOTONIC))
+                dims = shutil.get_terminal_size()
+                view = live_screen(*dims,sensor,time.clock_gettime(time.CLOCK_MONOTONIC),still)
+                old = draw(view,old,dims!=size)
+                size = dims
+                k = read_key(.032,view).lower()
+                if k=='blur':
+                    preferences = sensor.preference()
+                    if sensor.deadline is not None:
+                        remaining = max(0,sensor.deadline-time.clock_gettime(time.CLOCK_MONOTONIC))
+                    break
+                if sensor.options and k in ('esc','s','enter','q'):
+                    sensor.options = False
+                    continue
+                if k in ('esc','q','g'):
+                    return sensor.model
+                if k=='b' and not sensor.options:
+                    if sensor.target is None:
+                        sensor.show_aim = True
+                        sensor.start(time.clock_gettime(time.CLOCK_MONOTONIC))
+                    else:
+                        sensor.target = sensor.deadline = None
+                        sensor.result = ''
+                    continue
+                if sensor.target is not None:
+                    if k=='c':
+                        sensor.recenter()
+                    continue
+                if k=='m':
+                    sensor.model = (sensor.model+1)%len(MODELS)
+                if k=='i':
+                    sensor.mode = (sensor.mode+1)%len(MODES)
+                    sensor.reset_aim()
+                    sensor.result = ''
+                if k=='s':
+                    sensor.options = True
+                if k=='t':
+                    sensor.show_aim = not sensor.show_aim
+                if k in ('+','=','-') and sensor.mode in (1,2) and not sensor.options:
+                    k = '[' if k=='-' else ']'
+                for keys,field,step,lo,hi in (('-+=','gain',.25,.25,10),('[]','speed',15,15,720),
+                                              (',.','curve',.25,.5,3),(";'","boost",.25,0,2)):
+                    if k and k in keys:
+                        value = getattr(sensor,field)+(-step if k==keys[0] else step)
+                        setattr(sensor,field,max(lo,min(hi,value)))
+                if k=='a':
+                    sensor.auto = not sensor.auto
+                    sensor.window.clear()
+                if k=='c':
+                    sensor.recenter()
+                if k=='r':
+                    sensor.peak = [0.,0.,0.]
+                if k=='p':
+                    still = not still
+
+        # Leave the HID reader closed while the terminal is in the background.
         while True:
-            sensor = poll()
-            dims = shutil.get_terminal_size()
-            view = live_screen(*dims,sensor,time.clock_gettime(time.CLOCK_MONOTONIC),still)
-            old = draw(view,old,dims!=size)
-            size = dims
-            k = read_key(.032,view).lower()
-            if k in ('esc','q','g'):
-                return
-            if k=='t':
-                sensor.show_aim = not sensor.show_aim
-            if k in ('+','=','-'):
-                sensor.gain = max(.25,min(4.,sensor.gain+(-.25 if k=='-' else .25)))
-            if k=='a':
-                sensor.auto = not sensor.auto
-                sensor.window.clear()
-            if k=='c':
-                sensor.recenter()
-            if k=='r':
-                sensor.peak = [0.,0.,0.]
-            if k=='p':
-                still = not still
+            event = read_key(1,view)
+            if event in ('q','esc','g'):
+                return sensor.model
+            if event and event!='blur':
+                break
+
+
+def game_running():
+    return subprocess.run(['/usr/bin/pgrep','-if',r'(^|[/\\])Risk of Rain 2\.exe([ "]*$| )'],
+                          stdout=subprocess.DEVNULL).returncode == 0
 
 
 def menu(snapshot, controllers, test=False):
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
-    index = frame = offset = 0
+    index = frame = offset = model = 0
     paused = reduced_motion()
+    focused, gaming = True, game_running()
     info = snapshot(False)
     mode, dialog, job, source = 'main', None, None, ''
     size, old = None, []
@@ -537,15 +668,18 @@ def menu(snapshot, controllers, test=False):
     dirty = True
     try:
         tty.setcbreak(fd, termios.TCSANOW)
-        print(ESC+'?1049h'+ESC+'?25l'+ESC+'?1006h'+ESC+'?1000h',end='',flush=True)
+        print(ESC+'?1049h'+ESC+'?25l'+ESC+'?1006h'+ESC+'?1000h'+ESC+'?1004h',end='',flush=True)
         if test:
             return live()
         while True:
             now = time.monotonic()
             dimensions = shutil.get_terminal_size()
-            if now >= scan_due and mode == 'main':
+            if focused and now >= scan_due and mode == 'main':
+                running = game_running()
+                if running != gaming:
+                    dirty, gaming = True, running
                 try:
-                    devices = controllers()
+                    devices = info['devices'] if gaming else controllers()
                     if devices != info['devices']:
                         info.update(devices=devices)
                         offset, dirty = 0, True
@@ -553,7 +687,7 @@ def menu(snapshot, controllers, test=False):
                     info.update(devices=[], error='Device scan failed. Press R to retry.')
                     dirty = True
                 scan_due = now + 3
-            if mode == 'busy' and now >= paint_due:
+            if mode == 'busy' and now >= paint_due and (focused or job.proc.poll() is not None):
                 dialog = job.status()
                 if job.proc.returncode is not None:
                     mode = 'notice'
@@ -562,17 +696,24 @@ def menu(snapshot, controllers, test=False):
             if mode == 'source':
                 dialog = ('Source bottle','Enter a bottle name or leave blank for Steam.\n\n› '+(source or 'Steam')+'▏',
                           'Enter  Review    Esc  Cancel',PURPLE)
-            animate = not paused and mode == 'main'
-            if dirty or dimensions != size or (animate and now >= paint_due):
+            animate = focused and not gaming and not paused and mode == 'main'
+            if focused and (dirty or dimensions != size or (animate and now >= paint_due)):
                 info['offset'] = offset
-                view = layout(*dimensions,index,info,frame,paused,dialog)
+                view = layout(*dimensions,index,info,frame,paused or gaming,dialog,model)
                 old = draw(view,old,dimensions != size)
                 size, dirty = dimensions,False
                 if now >= paint_due:
                     if animate:
                         frame = (frame+1)%64
                     paint_due = now+.125
-            k = read_key(max(0, paint_due-time.monotonic()) if animate or mode == 'busy' else .25,view)
+            k = read_key(max(0, paint_due-time.monotonic()) if focused and (animate or mode == 'busy') else .25,view)
+            if k=='blur':
+                focused = False
+                continue
+            if k=='focus' or (k and not focused):
+                focused,dirty,scan_due = True,True,0
+                if k=='focus':
+                    continue
             if not k or mode == 'busy':
                 continue
             dirty = True
@@ -613,16 +754,18 @@ def menu(snapshot, controllers, test=False):
                     index = int(k)-1
                 elif k in ('p',' '):
                     paused = not paused
+                elif k == 'm':
+                    model = (model+1)%len(MODELS)
                 elif k == 'g':
                     try:
-                        live()
+                        model = live(model)
                     except ERRORS as error:
                         msg = 'Install Xcode Command Line Tools for the HID reader.' if isinstance(error,subprocess.CalledProcessError) else str(error)
                         mode,dialog = 'notice',('Motion Lab',msg,'Enter  Back',WARN)
                     size = None
                 elif k == '?':
                     mode = 'notice'
-                    dialog = ('Keyboard shortcuts','Click a row, then its action button.\n↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
+                    dialog = ('Keyboard shortcuts','Click a row, then its action button.\n↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nM     Cycle controller model\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
                 elif k == 'enter':
                     warning = readiness(info,index)
                     if warning:
@@ -656,4 +799,4 @@ def menu(snapshot, controllers, test=False):
                 mode,dialog = 'notice',('Action stopped',str(error),'Enter  Back',HOT)
     finally:
         termios.tcsetattr(fd,termios.TCSADRAIN,saved)
-        print(ESC+'?1000l'+ESC+'?1006l'+RESET+ESC+'?25h'+ESC+'?1049l',end='',flush=True)
+        print(ESC+'?1004l'+ESC+'?1000l'+ESC+'?1006l'+RESET+ESC+'?25h'+ESC+'?1049l',end='',flush=True)

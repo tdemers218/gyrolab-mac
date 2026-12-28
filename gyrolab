@@ -325,7 +325,20 @@ def main():
     for sub in (steam_cmd, setup, build_cmd, restore_cmd):
         sub.add_argument('--sikarugir', action='store_true', help='use the experimental Wine 10 profile')
         sub.add_argument('--wrapper', help='path to a supported Sikarugir Steam app')
+    match_cmd = cmd.add_parser('match', help='compare Steam Input, game or stick sensitivity')
+    match_cmd.add_argument('game',choices=['source','quake3','steam','ror2','manual','stick'])
+    match_cmd.add_argument('--target',type=float,required=True,help='favorite in-game turn in degrees')
+    match_cmd.add_argument('--setting',type=float,required=True,help='current sensitivity of destination game')
+    match_cmd.add_argument('--observed',type=float,help='measured destination turn in degrees')
+    match_cmd.add_argument('--counts',type=float,help='mouse counts sent for this test (Source or Quake III)')
+    match_cmd.add_argument('--physical',type=float,default=90,help='controller turn in degrees (default 90)')
+    match_cmd.add_argument('--seconds',type=float,default=1,help='full-stick duration (default 1)')
+    match_cmd.add_argument('--fov',type=float,nargs=2,metavar=('FROM','TO'),help='effective horizontal FOV for screen-center match')
+    match_cmd.add_argument('--zoom',type=float,default=1,help='mouse sensitivity multiplier at current zoom')
     args = parser.parse_args()
+    if args.action == 'match':
+        from aiming import match
+        return match(args)
     if args.action == 'wrappers':
         import sikarugir as sk
         for path in sk.discover():

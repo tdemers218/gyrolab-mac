@@ -9,6 +9,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from aiming import Aim
+
 BUTTONS = ('Y','X','B','A',None,None,'R','ZR',
            '−','+','R3','L3','Home','Capture',None,None,
            '↓','↑','→','←',None,None,'L','ZL')
@@ -29,12 +31,12 @@ def decode_sticks(data):
     return tuple(axes)
 
 
-class Sensor:
+
+class Sensor(Aim):
     def __init__(self):
+        super().__init__()
         self.auto = True
         self.show_aim = True
-        self.gain = 1.
-        self.aim = [0.,0.]
         self.gravity = self.center = None
         self.centering = False
         self.bias = [0.,0.,0.]
@@ -93,10 +95,7 @@ class Sensor:
         # Integrate without clipping. Only the renderer limits visible angles.
         x,y,z = (v-b for v,b in zip(self.axes,self.bias))
         # Relative mouse-style yaw and pitch, independent of model leveling.
-        for i,rate in enumerate((-z,y)):
-            if abs(rate)>1.5 and not resting:
-                step = rate*dt*self.gain/(28 if i==0 else 18)
-                self.aim[i] = max(-1.,min(1.,self.aim[i]+step))
+        self.tick_aim(now,dt,[v if abs(v)>1.5 and not resting else 0. for v in (-z,y)])
         for i,v in enumerate((y,x,-z)):
             if abs(v)>1.5:
                 self.pose[i] += math.radians(v)*dt
@@ -113,7 +112,7 @@ class Sensor:
                 self.pose[i] += (target-self.pose[i])*gain
 
     def recenter(self):
-        self.aim = [0.,0.]
+        self.reset_aim()
         self.center = self.gravity
         self.pose = [0.,0.,0.]
         self.window.clear()

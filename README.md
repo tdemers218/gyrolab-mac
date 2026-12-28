@@ -52,7 +52,43 @@ The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s re
 
 Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Move either stick or click it to light up its cap. The mint bumpers (L/R) sit in front of the pink triggers (ZL/ZR). Each turns yellow when pressed. Tilt the pad to rotate the model. Hold the controller in your normal playing position when starting. Gravity corrects tilt drift. The preview checks the last 0.75 seconds of motion for a steady grip, tolerates small hand tremors and eases back to center at the new resting tilt. **A** toggles auto-centering for this session. **C** sets a new neutral pose, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. Heading can still drift because gravity cannot measure horizontal turns. Large angles are limited on screen.
 
-**Aim preview** uses gyro yaw and pitch to move a crosshair. Press **+** or **−** to change sensitivity from 0.25× to 4×, or click the controls above the grid. **ZR** lights the reticle yellow. **C** centers both the model and reticle. Automatic leveling only affects the model. **T** switches between aim and axis readings. This local simulation does not move the mouse or read Steam sensitivity settings.
+### Aim and practice
+
+Press **M** or click the model name to cycle Ultimate 2C, Pro 3 and SN30 Pro. The selection changes the artwork for this session. It does not switch drivers or establish hardware compatibility.
+
+| Key | Action |
+| --- | --- |
+| I | Cycle gyro, right stick, left stick, gyro + right or gyro + left |
+| S | Tune gyro gain, stick speed, response exponent and outer stick acceleration |
+| + / − | Adjust gyro gain, or stick speed in stick-only mode |
+| C | Zero the turn measurements and recenter the reticle and model |
+| T | Switch between the crosshair and raw gyro axes |
+| B | Start or stop a 30-second round. Aim inside each pink ring and press ZR once per shot |
+
+Scores are saved per input mode in `~/Library/Application Support/GyroLab/scores.json`. Switching away pauses the round and closes the reader in terminals supporting focus reports. The CLI does not move your mouse or edit Steam.
+
+The simulation integrates degrees using report timestamps. The reticle stops at ±28° horizontally and ±18° vertically. **S** shows the full, unclipped rotation. Resizing changes drawing scale only. Stick speed is in degrees per second. An exponent above 1 softens the center. Boost ramps up over one second above 90% deflection. The model can auto-center without moving your aim.
+
+### Match a favorite sensitivity
+
+For Steam Input gyro-to-joystick, keep your current mapping. In the reference game, measure how far the camera turns when you turn your controller 90° at a comfortable speed. Repeat in the destination game. For example, a favorite turn of 180° and a measured turn of 120° at setting 2 suggest trying setting 3.
+
+```sh
+gyrolab match ror2 --setting 2 --physical 90 --observed 120 --target 180
+gyrolab match stick --setting 4 --seconds 1 --observed 135 --target 180
+gyrolab match manual --setting 2 --observed 120 --target 180 --fov 100 85
+```
+
+Use `steam` to estimate a Steam sensitivity control, `ror2` for Risk of Rain 2, or `manual` for other games. These use the same measured ratio. Adjust only one sensitivity at a time. For sticks, measure at full deflection for the same time in both games. Recheck short and long turns separately. Acceleration, dead zones, curves, turn limits and aim assist can prevent an exact match. Try the reported gyro scale or average stick speed in **S**.
+
+For matched angular rotation, omit `--fov`. To approximate the same small movement near screen center instead, supply both effective horizontal FOVs including any zoom. For measured matches use the actual observed turn while scoped.
+
+For linear mouse input with default yaw, `source` and `quake3` use 0.022 degrees per count at sensitivity 1, based on the [Valve Source SDK](https://github.com/ValveSoftware/source-sdk-2013/blob/master/src/game/client/in_mouse.cpp) and [Quake III source](https://github.com/id-Software/Quake-III-Arena/blob/master/code/client/cl_main.c). Use the measured method if a game overrides this scale. With mouse acceleration off, pass the actual mouse counts sent in a test turn. For example, 5,000 counts for a 180° turn corresponds to 10,000 dots per 360°. Use `--zoom` only for a known linear sensitivity multiplier.
+
+```sh
+gyrolab match source --setting 1 --counts 5000 --target 180
+gyrolab match quake3 --setting 2 --counts 5000 --target 90 --zoom 0.5
+```
 
 This macOS preview uses Xcode Command Line Tools to compile a temporary IOKit reader. It reads full Bluetooth reports for 057E:2009, usage 1/5. If needed it requests motion and full reports on the tested “Blue” device. Other names require an existing full motion stream. The mode may persist until reconnect. No remapping, Steam layout edits or input recording. This test checks the Mac connection. Confirm Steam Input separately in a game.
 

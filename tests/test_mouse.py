@@ -20,7 +20,7 @@ class MouseTests(unittest.TestCase):
             self.assertTrue(set('123456grp?q')|{'enter','tab'} <= keys)
             self.assertEqual(view.mouse(65,0,0),'down')
             live = live_screen(w,h,Sensor(),1)
-            self.assertEqual({t[-1] for t in live.targets},set('cartpq+-'))
+            self.assertEqual({t[-1] for t in live.targets},set('cartpq+-misb'))
 
     def test_modal(self):
         v = layout(80,24,4,self.info,dialog=('Restore','Confirm','Y  Continue    Esc  Cancel','ffffff'))
