@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Local CrossOver controller diagnostics and test-bottle management."""
+import argparse
+import hashlib
+import os
+import platform
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CACHE = HERE / '.cache'
+BUILD = '26.3.0.39832'
+STOCK = '6cbb67ec233ebf1c96b17efcbab20e85bad59aca1688ade5e26483359aa6f1c1'
+TARGET = '057E:2009'
+LAB = 'GyroLab-CLI'
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def pads(text):
+    found = set()
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 7 or parts[3] != '1' or parts[4] not in ('4', '5'):
+            continue
+        if not all(re.fullmatch(r'0x[0-9a-fA-F]{1,4}', x) for x in parts[:2]):
+            continue
+        vid, pid = [int(x, 16) for x in parts[:2]]
+        transport = parts[6] if parts[6] in ('Bluetooth', 'USB') else 'Other'
+        if parts[6:9] == ['Bluetooth', 'Low', 'Energy']:
+            transport = 'BLE'
+        found.add((f'{vid:04X}:{pid:04X}', transport, parts[4]))
+    return sorted(found)
+
+
+def controllers():
+    return pads(subprocess.check_output(['/usr/bin/hidutil', 'list'], text=True))
+
+
+def app():
+    custom = os.getenv('GYROLAB_APP')
+    paths = [Path(custom)] if custom else [Path.home() / 'Applications/CrossOver.app',
+                                          Path('/Applications/CrossOver.app')]
+    return next((p for p in paths if p.is_dir()), None)
+
+
+def version(path):
+    return str(plistlib.loads((path / 'Contents/Info.plist').read_bytes())['CFBundleVersion'])
+
+
+def runner(path):
+    return path / 'Contents/SharedSupport/CrossOver/bin'
+
+
+def engine():
+    path = app()
+    require(path and version(path) == BUILD, 'Requires CrossOver ' + BUILD)
+    tools = runner(path)
+    dll = tools.parent / 'lib/wine/x86_64-windows/cfgmgr32.dll'
+    require(digest(dll) == STOCK, 'Unrecognized CrossOver module. Stopping.')
+    return tools
+
+
+def doctor():
+    print('macOS', platform.mac_ver()[0], platform.machine())
+    path = app()
+    print('CrossOver', version(path) if path else 'not found')
+    if path:
+        try:
+            engine()
+            print('Engine matches tested build')
+        except (ValueError, OSError):
+            print('Engine unsupported')
+    devices = controllers()
+    for identity, transport, usage in devices:
+        print(identity, transport, 'usage 1/' + usage,
+              '(candidate)' if (identity, transport, usage) == (TARGET, 'Bluetooth', '5') else '')
+    if not devices:
+        print('No joystick or gamepad detected')
+
+
+def bottles():
+    selected = os.getenv('GYROLAB_BOTTLES')
+    if not selected:
+        result = subprocess.run(['defaults', 'read', 'com.codeweavers.CrossOver', 'BottleDir'],
+                                capture_output=True, text=True)
+        selected = result.stdout.strip() or '~/Library/Application Support/CrossOver/Bottles'
+    path = Path(selected).expanduser().resolve()
+    require(path.is_dir() and ':' not in str(path), 'Set GYROLAB_BOTTLES to the bottle directory')
+    return path
+
+
+def build():
+    stock = engine().parent / 'lib/wine/x86_64-windows/cfgmgr32.dll'
+    CACHE.mkdir(exist_ok=True)
+    log = CACHE / 'build.log'
+    print('Building locally. This can take a few minutes. Details in .cache/build.log', flush=True)
+    with log.open('w') as stream:
+        result = subprocess.run([str(HERE / 'build.sh'), str(stock)], stdout=stream,
+                                stderr=subprocess.STDOUT)
+    if result.returncode:
+        print('\n'.join(log.read_text(errors='replace').splitlines()[-6:]))
+        raise ValueError('Build failed. Check .cache/build.log')
+    print('Built and checked cfgmgr32.dll')
+
+
+def replace(src, dest, expected):
+    import tempfile
+    require(not dest.is_symlink() and digest(dest) == expected, 'Unexpected destination DLL')
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as f:
+        f.write(src.read_bytes())
+    temp = Path(f.name)
+    temp.chmod(dest.stat().st_mode & 0o777)
+    require(digest(temp) == digest(src), 'Copy verification failed')
+    temp.replace(dest)
+
+
+def clean_registry(data):
+    text = data.decode('utf-16') if data.startswith(b'\xff\xfe') else data.decode('ascii')
+    text = text.lower()
+    require('services\\winebus]' in text, 'Missing WineBus export')
+    require(not any(x in text for x in ('"enablehidraw"', '"disablehidraw"', '"hidraw"')),
+            'Existing HID policy detected. No registry changes made.')
+
+
+class Lab:
+    key = r'HKLM\System\CurrentControlSet\Services\WineBus'
+    steam = r'C:\Program Files (x86)\Steam\steam.exe'
+
+    def __init__(self, root, tools):
+        self.root = root
+        self.tools = tools
+        self.lab = root / LAB
+        self.env = dict(os.environ, CX_BOTTLE_PATH=str(root), WINEPREFIX=str(self.lab))
+        self.drive = self.lab / 'drive_c'
+        self.dll = self.drive / 'windows/system32/cfgmgr32.dll'
+        self.state = self.lab / '.gyrolab'
+
+    def validate(self):
+        for file in (self.dll, self.lab / 'system.reg', self.lab / 'cxbottle.conf'):
+            require(file.is_file() and file.resolve() == file and file.stat().st_nlink == 1,
+                    'Expected an independent test bottle')
+        require(not self.state.is_symlink(), 'Invalid state directory')
+
+    def cx(self, *args):
+        subprocess.run([str(self.tools / 'wine'), '--bottle', LAB, *args],
+                       env=self.env, check=True)
+
+    def wait(self):
+        subprocess.run([str(self.tools / 'wineserver'), '-w'], env=self.env,
+                       check=True, timeout=45)
+
+    def export(self, name):
+        path = self.drive / ('GyroLab-' + name + '.reg')
+        require(not path.is_symlink() and not path.exists(), 'Existing registry snapshot')
+        self.cx('reg', 'export', self.key, 'C:\\' + path.name)
+        data = path.read_bytes()
+        path.replace(self.state / path.name)
+        return data
+
+    def setup(self, source):
+        require(source and source not in ('.', '..') and '/' not in source and not source.startswith('-'),
+                'Use a bottle name, not a path')
+        require(not self.lab.exists() and not self.lab.is_symlink(), LAB + ' already exists')
+        require((self.root / source / 'cxbottle.conf').is_file(), 'Source bottle missing')
+        require((TARGET, 'Bluetooth', '5') in controllers(), 'Connect the 2C over Bluetooth first')
+        patch = CACHE / 'cfgmgr32.dll'
+        require(patch.is_file() and digest(patch) == (CACHE / 'build.sha256').read_text().split()[0],
+                'Run ./gyrolab build first')
+        env = self.env.copy()
+        env.pop('WINEPREFIX')
+        subprocess.run([str(self.tools / 'cxbottle'), '--bottle', LAB, '--copy', source],
+                       env=env, check=True)
+        self.validate()
+        require((self.drive / 'Program Files (x86)/Steam/steam.exe').is_file(), 'Steam missing')
+        require(digest(self.dll) == STOCK, 'Unrecognized DLL in copy')
+        self.state.mkdir(mode=0o700)
+        backup = self.state / 'original.dll'
+        backup.write_bytes(self.dll.read_bytes())
+        clean_registry(self.export('before'))
+        self.cx('reg', 'add', self.key, '/v', 'EnableHidraw', '/t', 'REG_MULTI_SZ', '/d', TARGET, '/f')
+        self.cx('reg', 'add', self.key, '/v', 'DisableHidraw', '/t', 'REG_DWORD', '/d', '0', '/f')
+        self.export('after')
+        self.wait()
+        (self.state / 'hash').write_text(digest(patch))
+        replace(patch, self.dll, STOCK)
+        print('Ready. Run ./gyrolab launch')
+
+    def installed(self):
+        self.validate()
+        expected = (self.state / 'hash').read_text()
+        require(digest(self.dll) == expected and digest(self.state / 'original.dll') == STOCK,
+                'Bottle changed or already restored')
+        return expected
+
+    def launch(self):
+        self.installed()
+        self.cx('--dll', 'cfgmgr32=n,b', '--no-wait', self.steam, 'steam://open/settings/controller')
+
+    def restore(self):
+        expected = self.installed()
+        self.wait()
+        require(self.export('current') == (self.state / 'GyroLab-after.reg').read_bytes(),
+                'WineBus changed since setup. Stopping.')
+        for name in ('EnableHidraw', 'DisableHidraw'):
+            self.cx('reg', 'delete', self.key, '/v', name, '/f')
+        require(self.export('restored') == (self.state / 'GyroLab-before.reg').read_bytes(),
+                'Inspect registry snapshots in the test bottle')
+        self.wait()
+        replace(self.state / 'original.dll', self.dll, expected)
+        print('Original DLL and WineBus settings restored. The copy remains in CrossOver.')
+
+
+def pilot(root):
+    # Read-only compatibility with the original, separately installed test build.
+    base = root / 'GyroLab'
+    dll = base / 'drive_c/windows/system32/cfgmgr32.dll'
+    backup = base / 'GyroLab-original-cfgmgr32.dll'
+    return (dll.is_file() and dll.resolve() == dll and backup.is_file()
+            and digest(backup) == STOCK
+            and digest(dll) == '183ebb6078de2f8406607cb494e76af046f6f4a0c732b53557b187c34a6239a5')
+
+
+def snapshot():
+    info = dict(devices=controllers(), engine='Not installed', module='Build needed',
+                bottle='No CLI copy')
+    if app():
+        info['engine'] = version(app())
+    try:
+        tools = engine()
+    except (ValueError, OSError):
+        info['module'] = 'Unsupported engine'
+        return info
+    try:
+        lab = Lab(bottles(), tools)
+        if lab.lab.exists():
+            info['bottle'] = LAB
+            info['module'] = 'Check installation'
+            lab.installed()
+            info['module'] = 'Installed'
+        elif pilot(lab.root):
+            info.update(bottle='GyroLab', module='Pilot installed')
+        elif (CACHE / 'cfgmgr32.dll').is_file():
+            info['module'] = 'Built locally'
+    except (ValueError, OSError):
+        pass
+    return info
+
+
+def execute(action, source=None):
+    if action == 'doctor':
+        return doctor()
+    if action == 'build':
+        return build()
+    lab = Lab(bottles(), engine())
+    if action == 'setup':
+        return lab.setup(source)
+    if action == 'launch':
+        if not lab.lab.exists() and pilot(lab.root):
+            env = dict(lab.env, WINEPREFIX=str(lab.root / 'GyroLab'))
+            return subprocess.run([str(lab.tools / 'wine'), '--bottle', 'GyroLab',
+                                   '--dll', 'cfgmgr32=n,b', '--no-wait', lab.steam,
+                                   'steam://open/settings/controller'], check=True, env=env)
+        require(lab.lab.exists(), 'Run Build patch and Set up copy first.')
+        return lab.launch()
+    if action == 'restore':
+        require(lab.lab.exists(), 'Restore only manages GyroLab-CLI. Use the pilot rollback script for GyroLab.')
+        return lab.restore()
+
+
+def interactive(action, source):
+    try:
+        execute(action, source)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print('GyroLab stopped:', exc)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    cmd = parser.add_subparsers(dest='action')
+    cmd.add_parser('doctor', help='print sanitized controller and engine information')
+    cmd.add_parser('build', help='build the patched DLL locally')
+    setup = cmd.add_parser('setup', help='duplicate a stopped Steam bottle and configure the copy')
+    setup.add_argument('source', nargs='?', default='Steam')
+    cmd.add_parser('launch', help='launch Steam in ' + LAB)
+    cmd.add_parser('restore', help='undo changes inside ' + LAB)
+    args = parser.parse_args()
+    if args.action is None:
+        if sys.stdin.isatty() and sys.stdout.isatty() and os.getenv('TERM') != 'dumb':
+            from dashboard import menu
+            return menu(snapshot, interactive)
+        return doctor()
+    execute(args.action, getattr(args, 'source', None))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        sys.exit(130)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        sys.exit('GyroLab stopped: ' + str(exc))

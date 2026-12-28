@@ -1,0 +1,11 @@
+.cache/
+__pycache__/
+.DS_Store
+*.reg
+*.dll
+*.exe
+*.log
+*.trace
+*.zip
+*.tar.*
+.env*

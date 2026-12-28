@@ -1,0 +1,25 @@
+name: Controller test
+description: Share a success, failure or new controller
+title: "[Controller] "
+labels: ["controller"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Controller, firmware and mode
+      placeholder: "8BitDo Ultimate 2C Bluetooth, Switch mode, firmware unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output from ./gyrolab doctor
+      description: Check for personal data before posting. Never include a Bluetooth address, account ID or raw trace.
+      render: text
+  - type: textarea
+    id: results
+    attributes:
+      label: What happened?
+      description: Include transport, Steam detection, calibration, offline aiming, reconnects, buttons and rumble. Mention which steps you skipped.
+    validations:
+      required: true
