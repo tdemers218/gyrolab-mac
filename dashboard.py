@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from controller_art import DOT, project, MODELS
-from aiming import MODES, RADIUS, LIMIT
+from aiming import MODES, LEVELS, LIMIT
 
 ESC = '\033['
 RESET = ESC + '0m'
@@ -429,7 +429,7 @@ def aim_panel(s,width,bottom,sensor,stale):
     scale = sensor.mode in (1,2)
     label = f'{sensor.speed:.0f}°/s' if scale else f'{sensor.gain:.2f}×'
     if playing:
-        s.put(width-21,2,f'Best {sensor.best.get(MODES[sensor.mode],0):>3}   {MODES[sensor.mode]}',PURPLE)
+        s.put(width-21,2,f'Best {sensor.best.get(sensor.score_key,0):>3}   {MODES[sensor.training_mode]}',PURPLE)
     else:
         s.put(width-20,2,f'−   {label:>6}  +',MINT,BASE,True)
         s.target(width-21,2,3,1,'-')
@@ -442,8 +442,9 @@ def aim_panel(s,width,bottom,sensor,stale):
     unit = min(2. if playing else 1.,(cx-1)/(LIMIT[0]+4),(cy-1)/(LIMIT[1]+4))
     def pixel(dx,dy):
         return cx+round(dx*unit),cy+round(dy*unit)
-    for j in range(1,h,2):
-        for i in range(w//2%4,w,4):
+    shift_x,shift_y = sensor.position if playing else (0,0)
+    for j in range((1-round(shift_y*unit/4))%2,h,2):
+        for i in range((w//2-round(shift_x*unit/2))%4,w,4):
             s.put(x+i,y+j,'·','494463',PANEL)
     for i,j,ch in [(0,0,'╭'),(w-1,0,'╮'),(0,h-1,'╰'),(w-1,h-1,'╯')]:
         s.put(x+i,y+j,ch,DIM,PANEL)
@@ -455,10 +456,10 @@ def aim_panel(s,width,bottom,sensor,stale):
         mask = points.get(pos,(0,None))[0]
         points[pos] = mask | DOT[a%2][b%4],ink
     if playing:
-        tx,ty = pixel(*sensor.target)
+        tx,ty = pixel(*sensor.ring)
         for i in range(32):
             angle = i*math.pi/16
-            r = max(1,RADIUS*unit)
+            r = max(1,sensor.radius*unit)
             dot(tx+round(r*math.cos(angle)),ty+round(r*math.sin(angle)),HOT)
     else:
         s.put(x+w//2,y+h//2,'◎',DIM,PANEL)
@@ -513,11 +514,16 @@ def live_screen(width,height,sensor,now,still=False):
     if not playing:
         model_tag(s,2,1,sensor.model)
     else:
-        s.put(2,1,'Hit the pink ring with ZR',HOT,BAR)
+        move,aim = ('R','L') if sensor.training_mode in (2,4) else ('L','R')
+        s.put(2,1,f'{LEVELS[sensor.level]}   {move} move   {aim} aim   ZR fire',HOT,BAR)
     actions = [(20,'I '+MODES[sensor.mode],'i'),(30,'S Tune','s'),(38,'B Stop' if playing else 'B Train','b')]
     for pos,label,key in actions[-1:] if playing else actions:
         s.put(pos,1,label,MINT if key=='b' else MUTED,BAR,True)
         s.target(pos,1,len(label),1,key)
+    if not playing:
+        label = 'D '+LEVELS[sensor.level]+' ›'
+        s.put(17,0,label,HOT,BAR,True)
+        s.target(17,0,len(label),1,'d')
     split = w>=86
     left = max(38,w*42//100) if split else w
     if sensor.show_aim or playing:
@@ -543,7 +549,7 @@ def live_screen(width,height,sensor,now,still=False):
           'fff44f' if sensor.buttons and not stale else MINT,limit=left-2)
     if playing:
         seconds = max(0,math.ceil(sensor.deadline-now))
-        msg = f'{seconds:02}s   {sensor.hits}/{sensor.shots} hits    ZR Fire    B Stop'
+        msg = f'{seconds:02}s   {sensor.hits}/{sensor.shots} hits   Move {sensor.position[0]:+.1f} {sensor.position[1]:+.1f}'
         s.fill(0,by,w,1,BASE)
         s.put(2,by,msg,MINT,BASE,True)
     else:
@@ -619,6 +625,9 @@ def live(model=0):
                     if k=='c':
                         sensor.recenter()
                     continue
+                if k=='d' and not sensor.options:
+                    sensor.level = (sensor.level+1)%len(LEVELS)
+                    sensor.result = ''
                 if k=='m':
                     sensor.model = (sensor.model+1)%len(MODELS)
                 if k=='i':

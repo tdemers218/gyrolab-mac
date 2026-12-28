@@ -9,7 +9,9 @@ import tempfile
 MODES = ('Gyro', 'Right', 'Left', 'Gyro+R', 'Gyro+L')
 LIMIT = (28.,18.)
 DURATION = 30
-RADIUS = 3.5
+LEVELS = ('Easy', 'Normal', 'Hard')
+RADII = (5., 3.5, 2.)
+SCORE_KEYS = set(MODES) | {f'{level}/{mode}' for level in LEVELS for mode in MODES}
 SCORES = Path.home()/'Library/Application Support/GyroLab/scores.json'
 YAW = {'source': .022, 'quake3': .022}
 
@@ -17,7 +19,7 @@ YAW = {'source': .022, 'quake3': .022}
 def scores():
     try:
         data = json.loads(SCORES.read_text())
-        return {k:v for k,v in data.items() if k in MODES and type(v) is int and v>=0}
+        return {k:v for k,v in data.items() if k in SCORE_KEYS and type(v) is int and v>=0}
     except (OSError, ValueError, AttributeError):
         return {}
 
@@ -41,6 +43,9 @@ class Aim:
         self.boost = 0.
         self.held = 0.
         self.mode = 0
+        self.level = 1
+        self.position = [0., 0.]
+        self.phase = 0.
         self.model = 0
         self.options = False
         self.reset_aim()
@@ -61,7 +66,38 @@ class Aim:
     def aim(self):
         return [v/r for v,r in zip(self.degrees,LIMIT)]
 
+    @property
+    def training_mode(self):
+        # Add right-stick aiming to the default gyro preview during practice.
+        return self.mode or 3
+
+    @property
+    def score_key(self):
+        return f'{LEVELS[self.level]}/{MODES[self.training_mode]}'
+
+    @property
+    def radius(self):
+        return RADII[self.level]
+
+    @property
+    def ring(self):
+        x,y = self.target
+        sway = 3*math.sin(self.phase) if self.level == 2 else 0.
+        return x-self.position[0], y-self.position[1]+sway
+
+    def walk(self,dt):
+        offset = 2 if self.training_mode in (2,4) else 0
+        axes = self.sticks[offset:offset+2]
+        length = math.hypot(*axes)
+        if length > .08:
+            for i,limit in enumerate((6.,4.)):
+                step = axes[i]*dt*18/max(1.,length)
+                self.position[i] = max(-limit,min(limit,self.position[i]+step))
+        self.phase += dt*2.6
+
     def start(self,now):
+        self.position = [0.,0.]
+        self.phase = 0.
         self.reset_aim()
         self.shots = self.hits = 0
         self.deadline = now+DURATION
@@ -72,9 +108,9 @@ class Aim:
         if self.deadline is None or now<self.deadline:
             return
         self.target = self.deadline = None
-        mode = MODES[self.mode]
+        mode = self.score_key
         self.best[mode] = max(self.best.get(mode,0),self.hits)
-        self.result = f'{self.hits}/{self.shots} hits · Best {self.best[mode]}'
+        self.result = f'{LEVELS[self.level]} · {self.hits}/{self.shots} hits · Best {self.best[mode]}'
         try:
             save_score(mode,self.hits)
         except OSError:
@@ -85,28 +121,32 @@ class Aim:
         pressed = 'ZR' in self.buttons
         fire = pressed and not self.trigger
         self.trigger = pressed
-        idx = 0 if self.mode in (2,4) else 2
-        x,y = self.sticks[idx:idx+2] if self.mode else (0.,0.)
+        mode = self.mode
+        if self.target is not None:
+            mode = self.training_mode
+            self.walk(dt)
+        idx = 0 if mode in (2,4) else 2
+        x,y = self.sticks[idx:idx+2] if mode else (0.,0.)
         mag = math.hypot(x,y)
         self.held = min(1.,self.held+dt) if mag>.9 else 0.
         stick = self.speed*min(1.,mag)**self.curve*(1+self.boost*self.held)/(mag or 1.)
         for i,rate in enumerate(rates):
             self.physical[i] += rate*dt
-            gyro = rate*self.gain if self.mode in (0,3,4) else 0.
+            gyro = rate*self.gain if mode in (0,3,4) else 0.
             delta = dt*(gyro+(x,y)[i]*stick)
             self.turn[i] += delta
             self.degrees[i] = min(LIMIT[i],max(-LIMIT[i],self.degrees[i]+delta))
         if fire and self.target is not None:
             self.shots += 1
-            if math.dist(self.degrees,self.target)<=RADIUS:
+            if math.dist(self.degrees,self.ring)<=self.radius:
                 self.hits += 1
                 # Alternate sides to prevent repeated hits at one position.
-                self.target = (random.uniform(6,22)*(-1 if self.target[0]>0 else 1),
-                               random.uniform(-12,12))
+                self.target = (random.uniform(7,17)*(-1 if self.target[0]>0 else 1),
+                               random.uniform(-9,9))
 
     def preference(self):
         return {k:getattr(self,k) for k in ('gain','speed','curve','boost','mode','model',
-            'auto','show_aim','peak','degrees','physical','turn','options','result','best','trigger','hits','shots','target')}
+            'auto','show_aim','peak','degrees','physical','turn','options','result','best','trigger','hits','shots','target','level','position','phase')}
 
 
 def match(args):

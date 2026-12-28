@@ -57,7 +57,39 @@ class AimTests(unittest.TestCase):
             self.assertEqual((a.hits,a.shots),(1,2))
             a.finish(40)
             self.assertIsNone(a.target)
-            self.assertEqual(Sensor().best['Gyro'],1)
+            self.assertEqual(Sensor().best['Normal/Gyro+R'],1)
+            a.level = 2
+            self.assertNotIn(a.score_key,Sensor().best)
+
+    def test_training_sticks_and_gyro(self):
+        for mode in range(5):
+            a = Sensor()
+            a.mode = mode
+            a.start(0)
+            a.sticks = (0,1,1,0) if mode in (2,4) else (1,0,0,1)
+            a.tick_aim(.1,.1,(10,0))
+            self.assertAlmostEqual(a.position[0],1.8)
+            self.assertAlmostEqual(a.ring[0],10.2)
+            self.assertEqual(a.degrees,[0 if mode in (1,2) else 1,9])
+            self.assertEqual(a.mode,mode)
+
+    def test_difficulty_and_moving_hitbox(self):
+        a = Sensor()
+        for level,radius in enumerate((5,3.5,2)):
+            a.level = level
+            a.start(0)
+            self.assertEqual(a.radius,radius)
+            a.sticks = (1,0,0,0)
+            a.tick_aim(.6,.6,(0,0))
+            self.assertEqual(a.position,[6,0])
+            self.assertEqual(a.ring[1]!=a.target[1],level==2)
+            a.degrees = list(a.ring)
+            a.buttons = ['ZR']
+            a.tick_aim(.61,0,(0,0))
+            self.assertEqual(a.hits,1)
+            a.buttons = []
+            for w,h in [(52,16),(120,36)]:
+                self.assertNotIn('d',[t[-1] for t in live_screen(w,h,a,1).targets])
 
     def test_layouts(self):
         self.assertEqual(len(set(project(70,30,model=i) for i in range(3))),3)

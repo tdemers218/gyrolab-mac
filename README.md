@@ -63,9 +63,12 @@ Press **M** or click the model name to cycle Ultimate 2C, Pro 3 and SN30 Pro. Th
 | + / − | Adjust gyro gain, or stick speed in stick-only mode |
 | C | Zero the turn measurements and recenter the reticle and model |
 | T | Switch between the crosshair and raw gyro axes |
+| D | Cycle Easy (large rings), Normal (medium rings), and Hard (small moving rings) before starting |
 | B | Start or stop a 30-second round. Aim inside each pink ring and press ZR once per shot |
 
-Scores are saved per input mode in `~/Library/Application Support/GyroLab/scores.json`. Switching away pauses the round and closes the reader in terminals supporting focus reports. The CLI does not move your mouse or edit Steam.
+In training, move with the left stick and aim with the right stick plus gyro. Movement shifts the range opposite your steps. Select Right with **I** for stick-only aim. Left and Gyro+L reverse the sticks. Gyro preview automatically adds the right stick during rounds.
+
+Scores are saved per difficulty and training input mode in `~/Library/Application Support/GyroLab/scores.json`. Switching away pauses the round and closes the reader in terminals supporting focus reports. The CLI does not move your mouse or edit Steam.
 
 The simulation integrates degrees using report timestamps. The reticle stops at ±28° horizontally and ±18° vertically. **S** shows the full, unclipped rotation. Resizing changes drawing scale only. Stick speed is in degrees per second. An exponent above 1 softens the center. Boost ramps up over one second above 90% deflection. The model can auto-center without moving your aim.
 
