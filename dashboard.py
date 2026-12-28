@@ -449,7 +449,8 @@ def live_screen(width,height,sensor,now,still=False):
     for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed,sticks=sticks):
         s.put(x+a,y+b,ch,DIM if stale else color)
     s.fill(0,h-2,w,2,BAR)
-    s.toolbar(h-2,[('C Center','c'),('R Reset peaks','r'),('P Model','p'),('Q Back','q')])
+    s.toolbar(h-2,[('C Center','c'),('A Auto '+('on' if sensor.auto else 'off'),'a'),
+                   ('R Reset peaks' if w>=60 else 'R Peaks','r'),('P Model','p'),('Q Back','q')])
     return s
 
 
@@ -467,6 +468,9 @@ def live():
             k = read_key(.032,view).lower()
             if k in ('esc','q','g'):
                 return
+            if k=='a':
+                sensor.auto = not sensor.auto
+                sensor.quiet_since = None
             if k=='c':
                 sensor.pose = [0.,0.,0.]
             if k=='r':

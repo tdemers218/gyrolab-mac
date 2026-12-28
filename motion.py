@@ -1,4 +1,5 @@
 """Stream full Switch reports from a temporary, non-exclusive IOKit reader."""
+import math
 import os
 import struct
 import subprocess
@@ -29,6 +30,8 @@ def decode_sticks(data):
 
 class Sensor:
     def __init__(self):
+        self.auto = True
+        self.quiet_since = None
         self.last = None
         self.buttons = []
         self.sticks = (0,0,0,0)
@@ -50,9 +53,20 @@ class Sensor:
         # Nominal Switch sensitivity. No factory calibration is applied.
         self.axes = tuple(sum(col)*.070/3 for col in list(zip(*samples))[3:])
         dt = 0 if self.last is None else min(.05,now-self.last)
+        if self.last is None or now-self.last > .12:
+            self.quiet_since = None
         self.last = now
         for i,v in enumerate(self.axes):
             self.peak[i] = max(self.peak[i],abs(v))
+        if self.auto and self.accel and max(map(abs,self.axes)) <= 3:
+            if self.quiet_since is None:
+                self.quiet_since = now
+            if now-self.quiet_since >= .75:
+                decay = math.exp(-6*dt)
+                self.pose = [v*decay if abs(v)>.005 else 0. for v in self.pose]
+                return
+        else:
+            self.quiet_since = None
         x,y,z = self.axes
         for i,v in enumerate((y,x,-z)):
             if abs(v)>1.5:
@@ -65,6 +79,8 @@ class Sensor:
             return 'Signal lost'
         if not self.accel and not any(self.axes):
             return 'No IMU data'
+        if self.auto and self.quiet_since is not None and now-self.quiet_since >= .75 and any(self.pose):
+            return 'Recentering'
         return 'Motion detected' if max(map(abs,self.axes))>3 else 'Ready · tilt to test'
 
 

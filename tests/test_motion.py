@@ -66,3 +66,31 @@ class PreviewTests(unittest.TestCase):
             cells = project(64,28,pose=(0,0,0),pressed=('L3',),sticks=(dx,0,0,0))
             return min(x for x,y,ch,color in cells if color=='fff44f')
         self.assertLess(highlight(-1),highlight(1))
+
+    def test_auto_center(self):
+        s = Sensor()
+        s.pose = [.8,-.5,.3]
+        for i in range(35):
+            s.update(report(),i*.02)
+        self.assertEqual(s.pose,[.8,-.5,.3])
+        for i in range(35,48):
+            s.update(report(),i*.02)
+        self.assertEqual(s.state(.94),'Recentering')
+        angle = s.pose[0]
+        self.assertTrue(0 < angle < .8)
+        s.update(report(0,(0,150,0)),.96)
+        self.assertGreater(s.pose[0],angle)
+        for i in range(49,150):
+            s.update(report(),i*.02)
+        self.assertEqual(s.pose,[0,0,0])
+
+    def test_auto_off_and_signal_gap(self):
+        s = Sensor()
+        s.pose = [.5,0,0]
+        s.update(report(),0)
+        s.update(report(),2)
+        self.assertEqual(s.pose[0],.5)
+        s.auto = False
+        for i in range(150):
+            s.update(report(),2.02+i*.02)
+        self.assertEqual(s.pose[0],.5)
