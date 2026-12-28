@@ -31,6 +31,9 @@ def decode_sticks(data):
 class Sensor:
     def __init__(self):
         self.auto = True
+        self.gravity = self.center = None
+        self.centering = False
+        self.bias = [0.,0.,0.]
         self.quiet_since = None
         self.last = None
         self.buttons = []
@@ -58,19 +61,46 @@ class Sensor:
         self.last = now
         for i,v in enumerate(self.axes):
             self.peak[i] = max(self.peak[i],abs(v))
-        if self.auto and self.accel and max(map(abs,self.axes)) <= 3:
+        ax,ay,az = (sum(col)/3 for col in list(zip(*samples))[:3])
+        # Ignore large linear accelerations. Gravity gives two tilt angles,
+        # but no heading. Keep heading relative to the last center.
+        stable_g = 3600 < math.sqrt(ax*ax+ay*ay+az*az) < 4600 and az > 0
+        self.gravity = (math.atan2(-ax,math.hypot(ay,az)), math.atan2(ay,az)) if stable_g else None
+        if self.center is None and stable_g:
+            self.center = self.gravity
+        tilt = [a-b for a,b in zip(self.gravity,self.center)] if stable_g else None
+        quiet = stable_g and max(map(abs,self.axes)) <= 3
+        if quiet:
             if self.quiet_since is None:
                 self.quiet_since = now
-            if now-self.quiet_since >= .75:
-                decay = math.exp(-6*dt)
-                self.pose = [v*decay if abs(v)>.005 else 0. for v in self.pose]
-                return
+            if now-self.quiet_since >= .5:
+                for i,v in enumerate(self.axes):
+                    self.bias[i] += (v-self.bias[i]) * (1-math.exp(-3*dt))
         else:
             self.quiet_since = None
-        x,y,z = self.axes
+
+        # Integrate without clipping. Only the renderer limits visible angles.
+        x,y,z = (v-b for v,b in zip(self.axes,self.bias))
         for i,v in enumerate((y,x,-z)):
             if abs(v)>1.5:
-                self.pose[i] = max(-1.15,min(1.15,self.pose[i]+v*dt*.0174533))
+                self.pose[i] += math.radians(v)*dt
+
+        resting = quiet and now-self.quiet_since >= .75
+        self.centering = self.auto and resting and max(map(abs,tilt)) < math.radians(6)
+        if self.centering:
+            decay = math.exp(-6*dt)
+            self.pose = [v*decay if abs(v)>.005 else 0. for v in self.pose]
+        elif tilt is not None:
+            # Trust gravity most when still and the gyro during quick turns.
+            gain = 1-math.exp(-(4 if quiet else .85)*dt)
+            for i,target in enumerate(tilt):
+                self.pose[i] += (target-self.pose[i])*gain
+
+    def recenter(self):
+        self.center = self.gravity
+        self.pose = [0.,0.,0.]
+        self.quiet_since = None
+        self.centering = False
 
     def state(self, now):
         if self.last is None:
@@ -79,7 +109,7 @@ class Sensor:
             return 'Signal lost'
         if not self.accel and not any(self.axes):
             return 'No IMU data'
-        if self.auto and self.quiet_since is not None and now-self.quiet_since >= .75 and any(self.pose):
+        if self.centering and any(self.pose):
             return 'Recentering'
         return 'Motion detected' if max(map(abs,self.axes))>3 else 'Ready · tilt to test'
 

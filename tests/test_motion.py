@@ -69,28 +69,52 @@ class PreviewTests(unittest.TestCase):
 
     def test_auto_center(self):
         s = Sensor()
-        s.pose = [.8,-.5,.3]
+        s.pose = [0,0,.8]
         for i in range(35):
             s.update(report(),i*.02)
-        self.assertEqual(s.pose,[.8,-.5,.3])
+        self.assertEqual(s.pose,[0,0,.8])
         for i in range(35,48):
             s.update(report(),i*.02)
         self.assertEqual(s.state(.94),'Recentering')
-        angle = s.pose[0]
+        angle = s.pose[2]
         self.assertTrue(0 < angle < .8)
-        s.update(report(0,(0,150,0)),.96)
-        self.assertGreater(s.pose[0],angle)
+        s.update(report(0,(0,0,-150)),.96)
+        self.assertGreater(s.pose[2],angle)
         for i in range(49,150):
             s.update(report(),i*.02)
         self.assertEqual(s.pose,[0,0,0])
 
     def test_auto_off_and_signal_gap(self):
         s = Sensor()
-        s.pose = [.5,0,0]
+        s.pose = [0,0,.5]
         s.update(report(),0)
         s.update(report(),2)
-        self.assertEqual(s.pose[0],.5)
+        self.assertEqual(s.pose[2],.5)
         s.auto = False
         for i in range(150):
             s.update(report(),2.02+i*.02)
-        self.assertEqual(s.pose[0],.5)
+        self.assertEqual(s.pose[2],.5)
+
+    def test_held_tilt_and_manual_reference(self):
+        s = Sensor()
+        s.update(report(),0)
+        tilted = report()
+        tilted[13:] = struct.pack('<6h',-2048,0,3547,0,0,0)*3
+        for i in range(1,151):
+            s.update(tilted,i*.02)
+        self.assertAlmostEqual(s.pose[0],.524,places=2)
+        self.assertFalse(s.centering)
+        s.recenter()
+        for i in range(151,251):
+            s.update(tilted,i*.02)
+        self.assertEqual(s.pose,[0,0,0])
+
+    def test_turn_past_display_limit_and_back(self):
+        s = Sensor()
+        s.update(report(),0)
+        for i in range(1,101):
+            s.update(report(0,(0,0,-1000)),i*.02)
+        self.assertGreater(s.pose[2],1.15)
+        for i in range(101,201):
+            s.update(report(0,(0,0,1000)),i*.02)
+        self.assertAlmostEqual(s.pose[2],0)

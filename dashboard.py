@@ -438,7 +438,7 @@ def live_screen(width,height,sensor,now,still=False):
     s.put(2,by,'INPUT   '+('—' if stale else ' '.join(sensor.buttons) or 'Press a button'),
           'fff44f' if sensor.buttons and not stale else MINT,limit=left-2)
     x,y = (left,2) if split else (0,by+1)
-    pose = tuple(round(v,2) for v in sensor.pose) if not still else (0,0,0)
+    pose = tuple(round(max(-1.15,min(1.15,v)),2) for v in sensor.pose) if not still else (0,0,0)
     pressed = () if stale else tuple(k for k,t in sensor.lit.items() if now<t)
     sticks = (0,0,0,0) if stale else sensor.sticks
     if split and by+3 < h-2:
@@ -472,7 +472,7 @@ def live():
                 sensor.auto = not sensor.auto
                 sensor.quiet_since = None
             if k=='c':
-                sensor.pose = [0.,0.,0.]
+                sensor.recenter()
             if k=='r':
                 sensor.peak = [0.,0.,0.]
             if k=='p':
