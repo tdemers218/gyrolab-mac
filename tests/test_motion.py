@@ -138,3 +138,30 @@ class PreviewTests(unittest.TestCase):
             s.update(report(0,(0,0,50)),i*.02)
         self.assertFalse(s.centering)
         self.assertGreater(abs(s.pose[2]),.15)
+
+    def test_aim_stays_put_while_model_centers(self):
+        s = Sensor()
+        s.update(report(),0)
+        s.update(report(0,(0,300,-400)),.04)
+        self.assertTrue(all(v>0 for v in s.aim))
+        position = s.aim.copy()
+        for i in range(3,120):
+            s.update(report(),i*.02)
+        self.assertTrue(s.centering)
+        self.assertEqual(s.aim,position)
+        s.recenter()
+        self.assertEqual(s.aim,[0,0])
+
+    def test_aim_edges_and_layout(self):
+        s = Sensor()
+        for i in range(50):
+            s.update(report(0,(0,-2000,-2000)),i*.02)
+        self.assertEqual(s.aim,[1,-1])
+        for w,h in [(52,16),(80,24),(87,16),(140,42)]:
+            v = live_screen(w,h,s,1)
+            self.assertTrue(all(x+width <= v.w for x,y,width,height,key in v.targets))
+            self.assertTrue(any(c[1]=='5bf5d6' and 0x2800<=ord(c[0])<0x2900
+                                for row in v.lines for c in row if c[0]))
+        s.update(report(0,(0,500,500)),1)
+        self.assertLess(s.aim[0],1)
+        self.assertGreater(s.aim[1],-1)

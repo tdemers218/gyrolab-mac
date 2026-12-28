@@ -32,6 +32,9 @@ def decode_sticks(data):
 class Sensor:
     def __init__(self):
         self.auto = True
+        self.show_aim = True
+        self.gain = 1.
+        self.aim = [0.,0.]
         self.gravity = self.center = None
         self.centering = False
         self.bias = [0.,0.,0.]
@@ -89,6 +92,11 @@ class Sensor:
 
         # Integrate without clipping. Only the renderer limits visible angles.
         x,y,z = (v-b for v,b in zip(self.axes,self.bias))
+        # Relative mouse-style yaw and pitch, independent of model leveling.
+        for i,rate in enumerate((-z,y)):
+            if abs(rate)>1.5 and not resting:
+                step = rate*dt*self.gain/(28 if i==0 else 18)
+                self.aim[i] = max(-1.,min(1.,self.aim[i]+step))
         for i,v in enumerate((y,x,-z)):
             if abs(v)>1.5:
                 self.pose[i] += math.radians(v)*dt
@@ -105,6 +113,7 @@ class Sensor:
                 self.pose[i] += (target-self.pose[i])*gain
 
     def recenter(self):
+        self.aim = [0.,0.]
         self.center = self.gravity
         self.pose = [0.,0.,0.]
         self.window.clear()

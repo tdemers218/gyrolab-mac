@@ -13,7 +13,7 @@ import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
-from controller_art import project
+from controller_art import DOT, project
 
 ESC = '\033['
 RESET = ESC + '0m'
@@ -407,6 +407,40 @@ class Job:
             self.log.close()
 
 
+def aim_panel(s,width,bottom,sensor,stale):
+    """Draw at 2x4 dot resolution so small corrections are visible."""
+    s.put(2,2,'GYRO AIM',PURPLE,BASE,True)
+    s.put(width-20,2,f'−   {sensor.gain:.2f}×   +',MINT,BASE,True)
+    s.target(width-21,2,3,1,'-')
+    s.target(width-9,2,3,1,'+')
+    x,y = 2,3
+    w,h = width-4,bottom-y
+    s.fill(x,y,w,h,PANEL)
+    for j in range(1,h,2):
+        for i in range(w//2%4,w,4):
+            s.put(x+i,y+j,'·','494463',PANEL)
+    for i,j,ch in [(0,0,'╭'),(w-1,0,'╮'),(0,h-1,'╰'),(w-1,h-1,'╯')]:
+        s.put(x+i,y+j,ch,DIM,PANEL)
+    cx,cy = w,h*2
+    radius = min(7,cx-1,cy-1)
+    dx,dy = sensor.aim
+    u = cx+round(dx*(cx-radius-1))
+    v = cy+round(dy*(cy-radius-1))
+    points = {}
+    def dot(a,b):
+        pos = a//2,b//4
+        points[pos] = points.get(pos,0) | DOT[a%2][b%4]
+    for dist in range(3,radius+1):
+        for sign in (-1,1):
+            dot(u+sign*dist,v)
+            dot(u,v+sign*dist)
+    dot(u,v)
+    s.put(x+w//2,y+h//2,'◎',DIM,PANEL)
+    color = DIM if stale else ('fff44f' if 'ZR' in sensor.buttons else MINT)
+    for (i,j),mask in points.items():
+        s.put(x+i,y+j,chr(0x2800+mask),color,PANEL,True)
+
+
 def live_screen(width,height,sensor,now,still=False):
     s = Screen(width,height)
     w,h = s.w,s.h
@@ -420,21 +454,25 @@ def live_screen(width,height,sensor,now,still=False):
     s.put(w-len(state)-2,0,state,WARN if stale or state=='No IMU data' else MINT,BAR,True)
     split = w>=86
     left = max(38,w*42//100) if split else w
-    y = max(3,(h-10)//2) if split else 2
-    s.put(2,y,'GYRO    /    approx °/s',DIM)
-    s.put(left-10,y,'PEAK',DIM)
-    for i,axis in enumerate('XYZ'):
-        value = sensor.axes[i]
-        row = y+1+i*(2 if split else 1)
-        c = (MINT,PURPLE,HOT)[i]
-        s.put(2,row,axis,c,BASE,True)
-        s.put(5,row,'    —' if stale else f'{value:+7.1f}',INK)
-        n = (left-27)//2
-        count = 0 if stale else min(n,round(abs(value)*n/150))
-        s.put(14,row,'─'*n+'│'+'─'*n,DIM)
-        s.put(14+n+(-count if value<0 else 1),row,'━'*count,c)
-        s.put(left-12,row,f'{sensor.peak[i]:6.1f}',c)
-    by = y+(7 if split else 4)
+    if sensor.show_aim:
+        by = h-6 if split else max(7,h//2-1)
+        aim_panel(s,left,by,sensor,stale)
+    else:
+        y = max(3,(h-10)//2) if split else 2
+        s.put(2,y,'GYRO    /    approx °/s',DIM)
+        s.put(left-10,y,'PEAK',DIM)
+        for i,axis in enumerate('XYZ'):
+            value = sensor.axes[i]
+            row = y+1+i*(2 if split else 1)
+            c = (MINT,PURPLE,HOT)[i]
+            s.put(2,row,axis,c,BASE,True)
+            s.put(5,row,'    —' if stale else f'{value:+7.1f}',INK)
+            n = (left-27)//2
+            count = 0 if stale else min(n,round(abs(value)*n/150))
+            s.put(14,row,'─'*n+'│'+'─'*n,DIM)
+            s.put(14+n+(-count if value<0 else 1),row,'━'*count,c)
+            s.put(left-12,row,f'{sensor.peak[i]:6.1f}',c)
+        by = y+(7 if split else 4)
     s.put(2,by,'INPUT   '+('—' if stale else ' '.join(sensor.buttons) or 'Press a button'),
           'fff44f' if sensor.buttons and not stale else MINT,limit=left-2)
     x,y = (left,2) if split else (0,by+1)
@@ -449,8 +487,12 @@ def live_screen(width,height,sensor,now,still=False):
     for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed,sticks=sticks):
         s.put(x+a,y+b,ch,DIM if stale else color)
     s.fill(0,h-2,w,2,BAR)
-    s.toolbar(h-2,[('C Center','c'),('A Auto '+('on' if sensor.auto else 'off'),'a'),
-                   ('R Reset peaks' if w>=60 else 'R Peaks','r'),('P Model','p'),('Q Back','q')])
+    entries = [('C Center','c'),('A Auto '+('on' if sensor.auto else 'off'),'a'),
+               ('T Axes' if sensor.show_aim else 'T Aim','t'),('R Peaks','r'),('P Model','p'),('Q Back','q')]
+    if w<54:
+        entries[0] = ('C Zero','c')
+        entries[1] = ('A On' if sensor.auto else 'A Off','a')
+    s.toolbar(h-2,entries)
     return s
 
 
@@ -468,6 +510,10 @@ def live():
             k = read_key(.032,view).lower()
             if k in ('esc','q','g'):
                 return
+            if k=='t':
+                sensor.show_aim = not sensor.show_aim
+            if k in ('+','=','-'):
+                sensor.gain = max(.25,min(4.,sensor.gain+(-.25 if k=='-' else .25)))
             if k=='a':
                 sensor.auto = not sensor.auto
                 sensor.window.clear()
