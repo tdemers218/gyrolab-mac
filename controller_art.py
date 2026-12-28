@@ -10,8 +10,8 @@ PINK = 'ff7ab7'
 
 
 @lru_cache(maxsize=5)
-def mesh(res, live=False):
-    dx, dy = (-.54,.10) if live else (-1.07,-.32)
+def mesh(res):
+    dx, dy = (-.54,.10)
     pts = []
     # A convex central case blends into two angled, tapered grips.
     for iy in range(-res, res + 1):
@@ -40,8 +40,6 @@ def mesh(res, live=False):
             if ((abs(x-dx) < .075 and abs(y-dy) < .24) or
                     (abs(x-dx) < .24 and abs(y-dy) < .075)):
                 pts.append((x, y, .445, MINT, 3))
-            if .7 < a < 1.33 and -.94 < y < -.81:
-                pts.append((x, y, .06, SHELL[2], 1))
             if a < .34 and abs(y+.36) < .035:
                 pts.append((x, y, .39, MINT, 3))
 
@@ -50,19 +48,13 @@ def mesh(res, live=False):
         for i in range(n):
             u = 6.283185 * i / n
             pts.append((x+r*cos(u), y+r*sin(u), z, color, importance))
-    for sign in (-1, 1):
-        x, y = (-1.07,-.32) if live and sign < 0 else (sign*.54,.10)
+    for x,y in (LOCATIONS['L3'],LOCATIONS['R3']):
         ring(x, y, .25, .37, SHELL[2])
-        for k in range(4):
-            ring(x, y, .18, .40+k*.04, SHELL[1], 2)
-        ring(x, y, .18, .57, SHELL[4])
-        ring(x, y, .12, .57, SHELL[3])
     for dx, dy, color in [(0,-1,'ffe293'), (1,0,PINK), (-1,0,'68cfff'), (0,1,MINT)]:
         for radius in (.095, .055, .02):
             ring(1.07+.20*dx, -.32+.20*dy, radius, .46, color)
-    if live:
-        for x,y in ((-.37,-.56),(.37,-.56),(-.17,-.14),(.17,-.14)):
-            ring(x,y,.055,.42,SHELL[4])
+    for key in ('−','+','Capture','Home'):
+        ring(*LOCATIONS[key],.055,.42,SHELL[4])
     return pts
 
 
@@ -72,12 +64,46 @@ LOCATIONS = {
     '←':(-.71,.10), '→':(-.37,.10), '↑':(-.54,-.07), '↓':(-.54,.27),
     'L3':(-1.07,-.32), 'R3':(.54,.10), '−':(-.37,-.56), '+':(.37,-.56),
     'Home':(.17,-.14), 'Capture':(-.17,-.14),
-    'L':(-.87,-.78), 'R':(.87,-.78), 'ZL':(-1.21,-.78), 'ZR':(1.21,-.78),
+    'L':(-1.09,-.915), 'R':(1.09,-.915), 'ZL':(-1.09,-1.105), 'ZR':(1.09,-1.105),
 }
+
+
+def controls(sticks, pressed):
+    for side, offset in (('L',0),('R',2)):
+        x,y = LOCATIONS[side+'3']
+        dx,dy = sticks[offset:offset+2]
+        clicked = side+'3' in pressed
+        height = .54 if clicked else .60
+        # Pivot above the stationary socket. Move the cap and click light together.
+        for radius,t,color in ((.08,.35,SHELL[1]),(.16,.82,SHELL[2]),
+                               (.18,1,SHELL[4]),(.12,1,MINT),(.045,1,MINT)):
+            for i in range(48):
+                a = i*6.283185/48
+                u,v = radius*cos(a),radius*sin(a)
+                z = .38+(height-.38)*t-.26*(u*dx+v*dy)
+                yield (x+.18*dx*t+u,y+.18*dy*t+v,z,
+                       'fff44f' if clicked else color,9 if clicked else 5)
+
+        # Front bumper and rear trigger share a shoulder, at different depths.
+        for trigger in (True,False):
+            name = ('Z' if trigger else '')+side
+            cx,cy = LOCATIONS[name]
+            down = name in pressed
+            ink = 'fff44f' if down else (PINK if trigger else MINT)
+            width = .23 if trigger else .32
+            for i in range(-16,17):
+                f = i/16
+                for j in range(6):
+                    x = cx+width*f
+                    y = cy+.055*f*f+j*.018
+                    z = (-.20 if trigger else .15)+j*.018
+                    yield x,y+(.04 if down else 0),z,ink,9 if down else 4
 
 
 def highlights(pressed):
     for key in pressed:
+        if key in ('L','R','ZL','ZR','L3','R3'):
+            continue
         x,y = LOCATIONS[key]
         for i in range(-5,6):
             for j in range(-5,6):
@@ -86,9 +112,9 @@ def highlights(pressed):
 
 
 @lru_cache(maxsize=48)
-def project(cols, rows, frame=0, pose=None, pressed=()):
+def project(cols, rows, frame=0, pose=None, pressed=(), sticks=(0,0,0,0)):
     """Rotate the mesh, keep the nearest sample per dot, then pack cells."""
-    scale = min((cols*2-2)/3.72, (rows*4-1)/2.38)
+    scale = min((cols*2-2)/3.72, (rows*4-1)/2.54)
     if scale < 2:
         return ()
     phase = frame * .09817477
@@ -97,17 +123,19 @@ def project(cols, rows, frame=0, pose=None, pressed=()):
     roll = -.085 + .055*sin(phase)
     if pose is not None:
         pitch, yaw, roll = pose
+    else:
+        sticks = (.8*sin(phase),.8*cos(phase),.65*cos(phase*2),.55*sin(phase*2))
     if pose is not None:
-        scale = min(scale, (rows*4-2)/(2.38+2.7*abs(sin(roll))))
+        scale = min(scale, (rows*4-2)/(2.54+2.7*abs(sin(roll))))
     cy, sy, cp, sp, cr, sr = cos(yaw), sin(yaw), cos(pitch), sin(pitch), cos(roll), sin(roll)
     dots = {}
     from itertools import chain
-    body = mesh(max(12, min(68, round(scale*1.05))), pose is not None)
-    for x,y,z,color,priority in chain(body,highlights(pressed)):
+    body = mesh(max(12, min(68, round(scale*1.05))))
+    for x,y,z,color,priority in chain(body,controls(sticks,pressed),highlights(pressed)):
         x,z = x*cy+z*sy, z*cy-x*sy
         y,z = y*cp-z*sp, y*sp+z*cp
         u = int(cols + scale*(x*cr-y*sr))
-        v = int(rows*2 + scale*(x*sr+y*cr-.04))
+        v = int(rows*2 + scale*(x*sr+y*cr+.04))
         if not (0 <= u < cols*2 and 0 <= v < rows*4):
             continue
         old = dots.get((u,v))

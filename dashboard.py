@@ -440,7 +440,13 @@ def live_screen(width,height,sensor,now,still=False):
     x,y = (left,2) if split else (0,by+1)
     pose = tuple(round(v,2) for v in sensor.pose) if not still else (0,0,0)
     pressed = () if stale else tuple(k for k,t in sensor.lit.items() if now<t)
-    for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed):
+    sticks = (0,0,0,0) if stale else sensor.sticks
+    if split and by+3 < h-2:
+        for i,key in enumerate(('ZL','ZR','L','R')):
+            lit = key in pressed
+            s.put(2+(i%2)*12,by+2+i//2,('● ' if lit else '○ ')+key,
+                  'fff44f' if lit else (HOT if i<2 else MINT))
+    for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed,sticks=sticks):
         s.put(x+a,y+b,ch,DIM if stale else color)
     s.fill(0,h-2,w,2,BAR)
     s.toolbar(h-2,[('C Center','c'),('R Reset peaks','r'),('P Model','p'),('Q Back','q')])

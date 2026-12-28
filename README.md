@@ -50,7 +50,7 @@ The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s re
 
 ## Test gyro and buttons
 
-Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Press buttons to light them up, then tilt the pad to move the model. **C** recenters, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. The model estimates relative rotation from angular velocity. It can drift, and large angles are limited for visibility.
+Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Move either stick or click it to light up its cap. The mint bumpers (L/R) sit in front of the pink triggers (ZL/ZR). Each turns yellow when pressed. Tilt the pad to rotate the model. **C** recenters, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. The model estimates relative rotation from angular velocity. It can drift, and large angles are limited for visibility.
 
 This macOS preview uses Xcode Command Line Tools to compile a temporary IOKit reader. It reads full Bluetooth reports for 057E:2009, usage 1/5. If needed it requests motion and full reports on the tested “Blue” device. Other names require an existing full motion stream. The mode may persist until reconnect. No remapping, Steam layout edits or input recording. This test checks the Mac connection. Confirm Steam Input separately in a game.
 

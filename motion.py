@@ -16,10 +16,22 @@ ERROR = {3:'Connect one Switch gamepad via Bluetooth.',
          6:'The controller rejected motion mode. Reconnect and retry.'}
 
 
+def decode_sticks(data):
+    # Two packed 12-bit pairs. Terminal Y increases downwards.
+    raw = int.from_bytes(data[6:12], 'little')
+    axes = []
+    for i in range(4):
+        value = ((raw >> (12*i)) & 4095) - 2048
+        v = max(0,abs(value)-80)/1968
+        axes.append(round(-v if (value<0) != bool(i%2) else v, 2))
+    return tuple(axes)
+
+
 class Sensor:
     def __init__(self):
         self.last = None
         self.buttons = []
+        self.sticks = (0,0,0,0)
         self.axes = (0,0,0)
         self.pose = [0.,0.,0.]
         self.accel = False
@@ -29,6 +41,7 @@ class Sensor:
     def update(self, data, now):
         if len(data)!=49 or data[0]!=0x30:
             return
+        self.sticks = decode_sticks(data)
         mask = int.from_bytes(data[3:6],'little')
         self.buttons = [name for i,name in enumerate(BUTTONS) if name and mask & (1<<i)]
         self.lit.update({key: now+.10 for key in self.buttons})

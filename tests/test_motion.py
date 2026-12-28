@@ -47,3 +47,22 @@ class PreviewTests(unittest.TestCase):
         for t in range(10):
             s.update(report(0,(5,-10,12)),t*.015)
         self.assertEqual(s.pose,[0,0,0])
+
+    def test_stick_ranges_and_return(self):
+        sensor = Sensor()
+        for raw,expected in [
+            ((2048,2047,2048,2048),(0,0,0,0)),
+            ((0,4095,2048,2048),(-1,-1,0,0)),
+            ((2048,2048,4095,0),(0,0,1,1)),
+            ((2050,2048,2048,2034),(0,0,0,0)),
+        ]:
+            packet = report()
+            packet[6:12] = sum(v<<(12*i) for i,v in enumerate(raw)).to_bytes(6,'little')
+            sensor.update(packet,1)
+            self.assertEqual(sensor.sticks,expected)
+
+    def test_cap_moves_with_click(self):
+        def highlight(dx):
+            cells = project(64,28,pose=(0,0,0),pressed=('L3',),sticks=(dx,0,0,0))
+            return min(x for x,y,ch,color in cells if color=='fff44f')
+        self.assertLess(highlight(-1),highlight(1))
