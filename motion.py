@@ -1,4 +1,5 @@
 """Stream full Switch reports from a temporary, non-exclusive IOKit reader."""
+from collections import deque
 import math
 import os
 import struct
@@ -34,7 +35,7 @@ class Sensor:
         self.gravity = self.center = None
         self.centering = False
         self.bias = [0.,0.,0.]
-        self.quiet_since = None
+        self.window = deque()
         self.last = None
         self.buttons = []
         self.sticks = (0,0,0,0)
@@ -57,7 +58,7 @@ class Sensor:
         self.axes = tuple(sum(col)*.070/3 for col in list(zip(*samples))[3:])
         dt = 0 if self.last is None else min(.05,now-self.last)
         if self.last is None or now-self.last > .12:
-            self.quiet_since = None
+            self.window.clear()
         self.last = now
         for i,v in enumerate(self.axes):
             self.peak[i] = max(self.peak[i],abs(v))
@@ -70,14 +71,21 @@ class Sensor:
             self.center = self.gravity
         tilt = [a-b for a,b in zip(self.gravity,self.center)] if stable_g else None
         quiet = stable_g and max(map(abs,self.axes)) <= 3
-        if quiet:
-            if self.quiet_since is None:
-                self.quiet_since = now
-            if now-self.quiet_since >= .5:
-                for i,v in enumerate(self.axes):
+        # Hand tremor alternates direction. Compare net rotation with total
+        # movement over a rolling window instead of timing individual samples.
+        self.window.append((now,self.axes))
+        while len(self.window)>1 and self.window[1][0] <= now-.75:
+            self.window.popleft()
+        resting = False
+        if stable_g and now-self.window[0][0] >= .75:
+            columns = list(zip(*(axes for _,axes in self.window)))
+            means = [sum(c)/len(c) for c in columns]
+            travel = max(sum(map(abs,c))/len(c) for c in columns)
+            net = max(abs(v-b) for v,b in zip(means,self.bias))
+            resting = travel < 7 and net < 2.4 and max(map(abs,self.axes)) < 10
+            if resting and travel < 1.5:
+                for i,v in enumerate(means):
                     self.bias[i] += (v-self.bias[i]) * (1-math.exp(-3*dt))
-        else:
-            self.quiet_since = None
 
         # Integrate without clipping. Only the renderer limits visible angles.
         x,y,z = (v-b for v,b in zip(self.axes,self.bias))
@@ -85,10 +93,10 @@ class Sensor:
             if abs(v)>1.5:
                 self.pose[i] += math.radians(v)*dt
 
-        resting = quiet and now-self.quiet_since >= .75
-        self.centering = self.auto and resting and max(map(abs,tilt)) < math.radians(6)
+        self.centering = self.auto and resting
         if self.centering:
             decay = math.exp(-6*dt)
+            self.center = tuple(g+(c-g)*decay for c,g in zip(self.center,self.gravity))
             self.pose = [v*decay if abs(v)>.005 else 0. for v in self.pose]
         elif tilt is not None:
             # Trust gravity most when still and the gyro during quick turns.
@@ -99,7 +107,7 @@ class Sensor:
     def recenter(self):
         self.center = self.gravity
         self.pose = [0.,0.,0.]
-        self.quiet_since = None
+        self.window.clear()
         self.centering = False
 
     def state(self, now):

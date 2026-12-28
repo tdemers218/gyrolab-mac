@@ -470,7 +470,7 @@ def live():
                 return
             if k=='a':
                 sensor.auto = not sensor.auto
-                sensor.quiet_since = None
+                sensor.window.clear()
             if k=='c':
                 sensor.recenter()
             if k=='r':

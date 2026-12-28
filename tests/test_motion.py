@@ -98,6 +98,7 @@ class PreviewTests(unittest.TestCase):
     def test_held_tilt_and_manual_reference(self):
         s = Sensor()
         s.update(report(),0)
+        s.auto = False
         tilted = report()
         tilted[13:] = struct.pack('<6h',-2048,0,3547,0,0,0)*3
         for i in range(1,151):
@@ -118,3 +119,22 @@ class PreviewTests(unittest.TestCase):
         for i in range(101,201):
             s.update(report(0,(0,0,1000)),i*.02)
         self.assertAlmostEqual(s.pose[2],0)
+
+    def test_handheld_tremor_at_new_angle(self):
+        s = Sensor()
+        s.update(report(),0)
+        for i in range(1,151):
+            packet = report()
+            rate = 70 if i%2 else -70
+            packet[13:] = struct.pack('<6h',-2048,0,3547,rate,0,0)*3
+            s.update(packet,i*.02)
+        self.assertTrue(s.centering)
+        self.assertEqual(s.pose,[0,0,0])
+        self.assertAlmostEqual(s.center[0],.524,places=2)
+
+    def test_sustained_slow_turn(self):
+        s = Sensor()
+        for i in range(150):
+            s.update(report(0,(0,0,50)),i*.02)
+        self.assertFalse(s.centering)
+        self.assertGreater(abs(s.pose[2]),.15)
