@@ -264,6 +264,10 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None, mo
         entries.insert(0,('↑↓ Move',None))
     s.toolbar(foot,entries)
     model_tag(s,2,top-1,model)
+    if not sika:
+        label = 'L  Steam layout ›'
+        s.put(w-len(label)-2,top-1,label,MINT,BAR,True)
+        s.target(w-len(label)-2,top-1,len(label),1,'l')
     if dialog:
         overlay(s, dialog)
     return s
@@ -390,7 +394,7 @@ class Job:
         elapsed = int(time.monotonic()-self.start)
         if self.proc.poll() is None:
             spin = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[int(time.monotonic()*10)%10]
-            note = {'steam':'Starting Windows Steam', 'build':'Checking sources and compiling Wine',
+            note = {'launch':'Opening Steam controller settings', 'steam':'Starting Windows Steam', 'build':'Checking sources and compiling Wine',
                     'setup':'Copying Steam and configuring the test copy',
                     'restore':'Verifying backups and restoring settings', 'report':'Opening GitHub'}[self.action]
             return (spin+'  '+note, f'Elapsed  {elapsed//60:02d}:{elapsed%60:02d}', 'Please keep this window open.', PURPLE)
@@ -402,7 +406,8 @@ class Job:
                 if 'timed out' in msg:
                     msg = 'Quit Steam and all apps in the test copy, then try again.'
                 return ('Action stopped',msg,'Enter  Back',HOT)
-            msg = {'steam':'Steam launch requested. Check the Steam window.',
+            msg = {'launch':'Steam → Settings → Controller\nSelect your controller and find Use Nintendo Button Layout.\nOFF   Xbox       A bottom, X left\nON    Switch     B bottom, Y left',
+                   'steam':'Steam launch requested. Check the Steam window.',
                    'setup':'Your test copy is ready. Choose Launch Steam.',
                    'build':'Build complete. Choose Set up copy to install.',
                    'restore':'The original settings and module were restored.',
@@ -754,6 +759,12 @@ def menu(snapshot, controllers, test=False):
                     index = int(k)-1
                 elif k in ('p',' '):
                     paused = not paused
+                elif k == 'l' and not info['sika']:
+                    warning = readiness(info,0)
+                    if warning:
+                        mode,dialog = 'notice',('Steam layout',warning,'Enter  Back',WARN)
+                    else:
+                        mode = 'run'
                 elif k == 'm':
                     model = (model+1)%len(MODELS)
                 elif k == 'g':
@@ -765,7 +776,7 @@ def menu(snapshot, controllers, test=False):
                     size = None
                 elif k == '?':
                     mode = 'notice'
-                    dialog = ('Keyboard shortcuts','Click a row, then its action button.\n↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nM     Cycle controller model\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
+                    dialog = ('Keyboard shortcuts','Click a row, then its action button.\n↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nM     Cycle controller model\nL     Steam button layout (CrossOver)\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
                 elif k == 'enter':
                     warning = readiness(info,index)
                     if warning:
@@ -783,6 +794,8 @@ def menu(snapshot, controllers, test=False):
                 if mode not in ('review','run'):
                     continue
             title,desc,action = ITEMS[index]
+            if mode == 'run' and k == 'l':
+                action = 'launch'
             if mode == 'review':
                 profile = 'Sikarugir' if info['sika'] else 'CrossOver'
                 if action == 'setup':

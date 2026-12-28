@@ -19,6 +19,15 @@ class ResponsiveTests(unittest.TestCase):
                 self.assertTrue(any(0x2800 <= ord(c) < 0x2900
                                     for row in rows for c in row[width*3//4:]))
 
+    def test_layout_shortcut(self):
+        for w,h in [(52,16),(135,32)]:
+            screen = layout(w,h,4,self.info)
+            row = next(y for y,line in enumerate(screen.lines)
+                       if 'Steam layout' in ''.join(c[0] for c in line))
+            self.assertEqual(screen.mouse(0,w-5,row),'l')
+            other = layout(w,h,4,dict(self.info,sika=True))
+            self.assertNotEqual(other.mouse(0,w-5,row),'l')
+
     def test_rotation(self):
         self.assertNotEqual(project(48,20,0),project(48,20,16))
         with patch.dict('os.environ',GYROLAB_REDUCE_MOTION='1'):

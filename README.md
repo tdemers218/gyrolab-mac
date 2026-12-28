@@ -50,7 +50,7 @@ The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s re
 
 ## Test gyro and buttons
 
-Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Move either stick or click it to light up its cap. The mint bumpers (L/R) sit in front of the pink triggers (ZL/ZR). Each turns yellow when pressed. Tilt the pad to rotate the model. Hold the controller in your normal playing position when starting. Gravity corrects tilt drift. The preview checks the last 0.75 seconds of motion for a steady grip, tolerates small hand tremors and eases back to center at the new resting tilt. **A** toggles auto-centering for this session. **C** sets a new neutral pose, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. Heading can still drift because gravity cannot measure horizontal turns. Large angles are limited on screen.
+Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Move either stick or click it to light up its cap. The two-tone Ultimate 2C model has a blue home ring and separate front bumpers (L/R) and rear triggers (ZL/ZR). Its status lights are decorative. Each turns yellow when pressed. Tilt the pad to rotate the model. Hold the controller in your normal playing position when starting. Gravity corrects tilt drift. The preview checks the last 0.75 seconds of motion for a steady grip, tolerates small hand tremors and eases back to center at the new resting tilt. **A** toggles auto-centering for this session. **C** sets a new neutral pose, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. Heading can still drift because gravity cannot measure horizontal turns. Large angles are limited on screen.
 
 ### Aim and practice
 
@@ -133,6 +133,8 @@ Exit native and Windows Steam and quit apps in the source bottle. Unplug USB, co
 ./gyrolab setup "Steam"
 ./gyrolab launch
 ```
+
+**Switch or Xbox buttons** — Press **L** or click **Steam layout** on the CrossOver dashboard to open Windows Steam → Settings → Controller. Select the controller and turn **Use Nintendo Button Layout** off for Xbox positions (A bottom, B right, X left, Y top). Turn it on for Switch positions. Steam saves the choice for that controller across games. Custom game bindings can still override it. GyroLab leaves gyro settings and game files alone.
 
 Setup creates **GyroLab-CLI** once. It refuses to reuse a bottle, change an existing raw HID policy, or patch a different engine hash. For subsequent sessions, exit other Steam instances and run **`./gyrolab launch`**. The ordinary CrossOver shortcut may load stock Wine. To override discovery set `GYROLAB_APP` to the CrossOver.app path and `GYROLAB_BOTTLES` to the folder containing your bottles.
 
