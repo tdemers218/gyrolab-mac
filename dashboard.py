@@ -217,13 +217,13 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
         if split and end-row >= 6:
             s.put(x,row+2,'CONTROLLER',DIM,BASE,True)
             s.put(x,row+3,'Switch HID detected' if found else 'Waiting for Switch HID',MINT if found else WARN)
-            s.put(x,row+4,'Gyro needs an in-game test.',MUTED)
+            s.put(x,row+4,'G  Test gyro and buttons',MUTED)
     s.fill(x,end-1,cw,1,accent if not warning else BAR)
     s.put(x+1,end-1,'ENTER  '+title,BASE if not warning else WARN,accent if not warning else BAR,True,limit=cw-1)
     s.fill(0,foot,w,h-foot,BAR)
-    keys = '↑↓ Move   Tab Profile   P Art   ? Help   Q Quit'
+    keys = '↑↓ Move  Tab Mode  G Gyro  P Art  ? Help  Q Quit'
     if w>=78:
-        keys = '↑↓ Move    1–6 Select    Tab Profile    R Scan    P '+('Play' if paused else 'Pause')+'    ? Help    Q Quit'
+        keys = '↑↓ Move   Tab Profile   G Gyro   R Scan   P '+('Play' if paused else 'Pause')+'    ? Help    Q Quit'
     s.put(2,foot if tight else foot+1,keys,MUTED,BAR,limit=w-2)
     if dialog:
         overlay(s, dialog)
@@ -344,7 +344,69 @@ class Job:
             self.log.close()
 
 
-def menu(snapshot, controllers):
+def live_screen(width,height,sensor,now,still=False):
+    s = Screen(width,height)
+    w,h = s.w,s.h
+    if w<51 or h<16:
+        s.put(0,0,'Resize to 52 × 16   Q Back',WARN)
+        return s
+    state = sensor.state(now)
+    stale = sensor.last is None or now-sensor.last>.6
+    s.fill(0,0,w,2,BAR)
+    s.put(2,0,'◈  MOTION LAB',PURPLE,BAR,True)
+    s.put(w-len(state)-2,0,state,WARN if stale or state=='No IMU data' else MINT,BAR,True)
+    split = w>=86
+    left = max(38,w*42//100) if split else w
+    y = max(3,(h-10)//2) if split else 2
+    s.put(2,y,'GYRO    /    approx °/s',DIM)
+    s.put(left-10,y,'PEAK',DIM)
+    for i,axis in enumerate('XYZ'):
+        value = sensor.axes[i]
+        row = y+1+i*(2 if split else 1)
+        c = (MINT,PURPLE,HOT)[i]
+        s.put(2,row,axis,c,BASE,True)
+        s.put(5,row,'    —' if stale else f'{value:+7.1f}',INK)
+        n = (left-27)//2
+        count = 0 if stale else min(n,round(abs(value)*n/150))
+        s.put(14,row,'─'*n+'│'+'─'*n,DIM)
+        s.put(14+n+(-count if value<0 else 1),row,'━'*count,c)
+        s.put(left-12,row,f'{sensor.peak[i]:6.1f}',c)
+    by = y+(7 if split else 4)
+    s.put(2,by,'INPUT   '+('—' if stale else ' '.join(sensor.buttons) or 'Press a button'),
+          'fff44f' if sensor.buttons and not stale else MINT,limit=left-2)
+    x,y = (left,2) if split else (0,by+1)
+    pose = tuple(round(v,2) for v in sensor.pose) if not still else (0,0,0)
+    pressed = () if stale else tuple(k for k,t in sensor.lit.items() if now<t)
+    for a,b,ch,color in project(w-x,h-y-2,pose=pose,pressed=pressed):
+        s.put(x+a,y+b,ch,DIM if stale else color)
+    s.fill(0,h-2,w,2,BAR)
+    s.put(2,h-2,'C Center   R Reset peaks   P Model   Q Back',MUTED,BAR)
+    return s
+
+
+def live():
+    from motion import reader
+    old,size = [],None
+    still = reduced_motion()
+    with reader() as poll:
+        while True:
+            sensor = poll()
+            dims = shutil.get_terminal_size()
+            view = live_screen(*dims,sensor,time.clock_gettime(time.CLOCK_MONOTONIC),still)
+            old = draw(view,old,dims!=size)
+            size = dims
+            k = read_key(.032).lower()
+            if k in ('esc','q','g'):
+                return
+            if k=='c':
+                sensor.pose = [0.,0.,0.]
+            if k=='r':
+                sensor.peak = [0.,0.,0.]
+            if k=='p':
+                still = not still
+
+
+def menu(snapshot, controllers, test=False):
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
     index = frame = offset = 0
@@ -357,6 +419,8 @@ def menu(snapshot, controllers):
     try:
         tty.setcbreak(fd, termios.TCSANOW)
         print(ESC+'?1049h'+ESC+'?25l',end='',flush=True)
+        if test:
+            return live()
         while True:
             now = time.monotonic()
             dimensions = shutil.get_terminal_size()
@@ -430,9 +494,16 @@ def menu(snapshot, controllers):
                     index = int(k)-1
                 elif k in ('p',' '):
                     paused = not paused
+                elif k == 'g':
+                    try:
+                        live()
+                    except ERRORS as error:
+                        msg = 'Install Xcode Command Line Tools for the HID reader.' if isinstance(error,subprocess.CalledProcessError) else str(error)
+                        mode,dialog = 'notice',('Motion Lab',msg,'Enter  Back',WARN)
+                    size = None
                 elif k == '?':
                     mode = 'notice'
-                    dialog = ('Keyboard shortcuts','↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
+                    dialog = ('Keyboard shortcuts','↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nG     Test gyro and buttons\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
                 elif k == 'enter':
                     warning = readiness(info,index)
                     if warning:

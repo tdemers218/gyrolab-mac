@@ -10,7 +10,8 @@ PINK = 'ff7ab7'
 
 
 @lru_cache(maxsize=5)
-def mesh(res):
+def mesh(res, live=False):
+    dx, dy = (-.54,.10) if live else (-1.07,-.32)
     pts = []
     # A convex central case blends into two angled, tapered grips.
     for iy in range(-res, res + 1):
@@ -36,8 +37,8 @@ def mesh(res):
             if (min((a-.54)**2 + (y-.10)**2, (a-1.07)**2 + (y+.32)**2) < .29**2
                     or (a < .42 and -.55 < y < -.12)):
                 pts.append((x, y, .355, None, 1))
-            if ((abs(x+1.07) < .075 and abs(y+.32) < .24) or
-                    (abs(x+1.07) < .24 and abs(y+.32) < .075)):
+            if ((abs(x-dx) < .075 and abs(y-dy) < .24) or
+                    (abs(x-dx) < .24 and abs(y-dy) < .075)):
                 pts.append((x, y, .445, MINT, 3))
             if .7 < a < 1.33 and -.94 < y < -.81:
                 pts.append((x, y, .06, SHELL[2], 1))
@@ -50,20 +51,42 @@ def mesh(res):
             u = 6.283185 * i / n
             pts.append((x+r*cos(u), y+r*sin(u), z, color, importance))
     for sign in (-1, 1):
-        x = sign * .54
-        ring(x, .10, .25, .37, SHELL[2])
+        x, y = (-1.07,-.32) if live and sign < 0 else (sign*.54,.10)
+        ring(x, y, .25, .37, SHELL[2])
         for k in range(4):
-            ring(x, .10, .18, .40+k*.04, SHELL[1], 2)
-        ring(x, .10, .18, .57, SHELL[4])
-        ring(x, .10, .12, .57, SHELL[3])
+            ring(x, y, .18, .40+k*.04, SHELL[1], 2)
+        ring(x, y, .18, .57, SHELL[4])
+        ring(x, y, .12, .57, SHELL[3])
     for dx, dy, color in [(0,-1,'ffe293'), (1,0,PINK), (-1,0,'68cfff'), (0,1,MINT)]:
         for radius in (.095, .055, .02):
             ring(1.07+.20*dx, -.32+.20*dy, radius, .46, color)
+    if live:
+        for x,y in ((-.37,-.56),(.37,-.56),(-.17,-.14),(.17,-.14)):
+            ring(x,y,.055,.42,SHELL[4])
     return pts
 
 
+# Switch legends. The live view has the staggered sticks of the 2C.
+LOCATIONS = {
+    'A':(1.27,-.32), 'B':(1.07,-.12), 'X':(1.07,-.52), 'Y':(.87,-.32),
+    '←':(-.71,.10), '→':(-.37,.10), '↑':(-.54,-.07), '↓':(-.54,.27),
+    'L3':(-1.07,-.32), 'R3':(.54,.10), '−':(-.37,-.56), '+':(.37,-.56),
+    'Home':(.17,-.14), 'Capture':(-.17,-.14),
+    'L':(-.87,-.78), 'R':(.87,-.78), 'ZL':(-1.21,-.78), 'ZR':(1.21,-.78),
+}
+
+
+def highlights(pressed):
+    for key in pressed:
+        x,y = LOCATIONS[key]
+        for i in range(-5,6):
+            for j in range(-5,6):
+                if i*i+j*j <= 25:
+                    yield x+i*.022,y+j*.022,.60,'fff44f',9
+
+
 @lru_cache(maxsize=48)
-def project(cols, rows, frame=0):
+def project(cols, rows, frame=0, pose=None, pressed=()):
     """Rotate the mesh, keep the nearest sample per dot, then pack cells."""
     scale = min((cols*2-2)/3.72, (rows*4-1)/2.38)
     if scale < 2:
@@ -72,9 +95,15 @@ def project(cols, rows, frame=0):
     yaw = -.18 + .38*sin(phase)
     pitch = -.38 + .14*cos(phase)
     roll = -.085 + .055*sin(phase)
+    if pose is not None:
+        pitch, yaw, roll = pose
+    if pose is not None:
+        scale = min(scale, (rows*4-2)/(2.38+2.7*abs(sin(roll))))
     cy, sy, cp, sp, cr, sr = cos(yaw), sin(yaw), cos(pitch), sin(pitch), cos(roll), sin(roll)
     dots = {}
-    for x,y,z,color,priority in mesh(max(12, min(68, round(scale*1.05)))):
+    from itertools import chain
+    body = mesh(max(12, min(68, round(scale*1.05))), pose is not None)
+    for x,y,z,color,priority in chain(body,highlights(pressed)):
         x,z = x*cy+z*sy, z*cy-x*sy
         y,z = y*cp-z*sp, y*sp+z*cp
         u = int(cols + scale*(x*cr-y*sr))

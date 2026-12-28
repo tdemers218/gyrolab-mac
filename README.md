@@ -48,9 +48,15 @@ After closing the test apps, run `./gyrolab restore --sikarugir` to restore the 
 
 The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s repository](https://github.com/Sikarugir-App/wine/tree/b073859675060c9211fcbccfd90e4e87520dc2c2) as a compatibility build. Its unmodified cfgmgr32 export names, ordinals and forwarded functions matched the installed module. The vendor’s exact downstream build provenance was unavailable. The stock Wine runner is unchanged. The patch implements the missing HID interface listing via SetupAPI and resolves one real HID/WINEBUS pair based on the Bluetooth location reported by macOS. A change of location requires restarting this Steam session.
 
+## Test gyro and buttons
+
+Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Press buttons to light them up, then tilt the pad to move the model. **C** recenters, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. The model estimates relative rotation from angular velocity. It can drift, and large angles are limited for visibility.
+
+This macOS preview uses Xcode Command Line Tools to compile a temporary IOKit reader. It reads full Bluetooth reports for 057E:2009, usage 1/5. If needed it requests motion and full reports on the tested “Blue” device. Other names require an existing full motion stream. The mode may persist until reconnect. No remapping, Steam layout edits or input recording. This test checks the Mac connection. Confirm Steam Input separately in a game.
+
 ## Open the dashboard
 
-Run `./gyrolab` in Terminal. Resize the window while it runs. Wide terminals show the controller alongside the selected action, and smaller windows stack them. The rotating dot model is decorative. It does not track physical motion.
+Run `./gyrolab` in Terminal. Resize the window while it runs. Wide terminals show the controller alongside the selected action, and smaller windows stack them. The home screen runs a demo animation. Press **G** for a live preview.
 
 - Use ↑ ↓ or 1–6 to select an action and Enter to run it. Build, setup and restore ask for confirmation.
 - Use Tab or ← → to switch between CrossOver and experimental Sikarugir.

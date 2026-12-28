@@ -312,6 +312,7 @@ def execute(action, source=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest='action')
+    cmd.add_parser('test', help='live Bluetooth gyro and button monitor')
     cmd.add_parser('doctor', help='print sanitized controller and engine information')
     build_cmd = cmd.add_parser('build', help='build the patched DLL locally')
     setup = cmd.add_parser('setup', help='duplicate a stopped Steam bottle and configure the copy')
@@ -336,10 +337,11 @@ def main():
         return sk.run(args.action, args.wrapper, replace, getattr(args, 'dry_run', False))
     if getattr(args, 'dry_run', False):
         return execute('check')
-    if args.action is None:
+    if args.action in (None,'test'):
         if sys.stdin.isatty() and sys.stdout.isatty() and os.getenv('TERM') != 'dumb':
             from dashboard import menu
-            return menu(snapshot, controllers)
+            return menu(snapshot, controllers, args.action=='test')
+        require(args.action is None,'Motion Lab needs an interactive terminal')
         return doctor()
     execute(args.action, getattr(args, 'source', None))
 
