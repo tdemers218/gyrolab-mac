@@ -48,6 +48,22 @@ After closing the test apps, run `./gyrolab restore --sikarugir` to restore the 
 
 The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s repository](https://github.com/Sikarugir-App/wine/tree/b073859675060c9211fcbccfd90e4e87520dc2c2) as a compatibility build. Its unmodified cfgmgr32 export names, ordinals and forwarded functions matched the installed module. The vendor’s exact downstream build provenance was unavailable. The stock Wine runner is unchanged. The patch implements the missing HID interface listing via SetupAPI and resolves one real HID/WINEBUS pair based on the Bluetooth location reported by macOS. A change of location requires restarting this Steam session.
 
+## Navigate with a controller
+
+Connect a single Bluetooth Switch controller (057E:2009) and open `gyrolab`. Release the buttons and center the left stick to activate navigation. Use the printed Switch labels, independent of your Steam layout. Press **−** on the dashboard for a guide.
+
+| Screen | Controller shortcuts |
+| --- | --- |
+| Dashboard | Left stick or D-pad to move, L/R to change profile, bottom B to select, right A to go back or quit |
+| Shortcuts | X opens Motion Lab, Y cycles models, + opens CrossOver Steam layout settings, L3 rescans, R3 pauses animation |
+| Setup | B accepts the default Steam bottle. Type custom names on the keyboard. Press + to confirm a reviewed action or A to cancel |
+| Motion Lab | + starts training, − returns, Y cycles inputs, X opens tuning, R centers, L clears peaks, R3 freezes the model |
+| Lab D-pad | Up cycles difficulty, down switches aim and axes, left toggles auto-center, right cycles models |
+| Tuning | Up/down selects a setting, left/right adjusts it, B closes |
+| Training | Both sticks and ZR stay dedicated to practice. R centers and + or − stops the round |
+
+The menu uses a temporary non-exclusive HID reader. It may request full reports on Blue without enabling the gyro. It closes on terminal focus loss (where supported), during dashboard jobs and when Risk of Rain 2 is detected. Keyboard and mouse remain usable if the controller disconnects. Close the dashboard before playing in terminals without focus reporting.
+
 ## Test gyro and buttons
 
 Run `gyrolab test` or press **G** in the dashboard. Connect one Ultimate 2C Bluetooth Switch controller. Move either stick or click it to light up its cap. The two-tone Ultimate 2C model has a blue home ring and separate front bumpers (L/R) and rear triggers (ZL/ZR). Its status lights are decorative. Each turns yellow when pressed. Tilt the pad to rotate the model. Hold the controller in your normal playing position when starting. Gravity corrects tilt drift. The preview checks the last 0.75 seconds of motion for a steady grip, tolerates small hand tremors and eases back to center at the new resting tilt. **A** toggles auto-centering for this session. **C** sets a new neutral pose, **R** clears peaks, **P** toggles model movement and **Q** exits the preview. Heading can still drift because gravity cannot measure horizontal turns. Large angles are limited on screen.

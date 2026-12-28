@@ -22,7 +22,8 @@ static void report(void *ctx, IOReturn err, void *sender, IOHIDReportType type,
     if (write(STDOUT_FILENO, packet, sizeof packet) != sizeof packet) done = 1;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+ int nav = argc > 1 && !strcmp(argv[1], "--nav");
  signal(SIGTERM, stop);
  signal(SIGPIPE, SIG_IGN);
  int values[]={0x057e,0x2009,1,5};
@@ -41,11 +42,11 @@ int main(void) {
  IOHIDDeviceRegisterInputReportCallback(d,buf,sizeof buf,report,NULL);
  IOHIDDeviceScheduleWithRunLoop(d,CFRunLoopGetCurrent(),kCFRunLoopDefaultMode);
  CFRunLoopRunInMode(kCFRunLoopDefaultMode,.20,false);
- if (!motion) {
+ if (nav ? !full : !motion) {
      // Only initialize the tested Ultimate 2C. Other models are passive.
      CFTypeRef name = IOHIDDeviceGetProperty(d,CFSTR("Product"));
      if (!name || !CFEqual(name,CFSTR("Blue"))) return 5;
-     for (int i=0; i<(full ? 1 : 2) && !done; i++) {
+     for (int i=nav ? 1 : 0; i<(full ? 1 : 2) && !done; i++) {
          uint8_t out[49]={1,i,0,1,64,64,0,1,64,64,i?3:64,i?48:1};
          if (IOHIDDeviceSetReport(d,kIOHIDReportTypeOutput,1,out,sizeof out)) return 6;
          CFRunLoopRunInMode(kCFRunLoopDefaultMode,.12,false);

@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from controller_art import DOT, project, MODELS
+from navigation import MenuPad, Navigation
 from aiming import MODES, LEVELS, LIMIT
 
 ESC = '\033['
@@ -268,6 +269,8 @@ def layout(width, height, selected, info, frame=0, paused=False, dialog=None, mo
         label = 'L  Steam layout ›'
         s.put(w-len(label)-2,top-1,label,MINT,BAR,True)
         s.target(w-len(label)-2,top-1,len(label),1,'l')
+    if info.get('pad_ready') and h-foot >= 3:
+        s.put(2,foot,'↑↓ Move   B Select   A Back   X Lab   − Help',MINT,BAR)
     if dialog:
         overlay(s, dialog)
     return s
@@ -486,6 +489,8 @@ def settings_panel(s,a):
     s.put(x+2,y+1,'SENSITIVITY    /    '+MODES[a.mode],MINT,PANEL,True)
     for i,(label,value,lo,hi) in enumerate(rows):
         row = y+3+i
+        if i == getattr(a,'tune_row',None):
+            s.put(x+1,row,'›',MINT,PANEL,True)
         s.put(x+2,row,label,INK,PANEL)
         s.put(x+width-23,row,value.rjust(8),MINT,PANEL)
         for col,key in ((x+width-12,lo.strip()),(x+width-7,hi)):
@@ -588,6 +593,7 @@ def live(model=0):
     remaining = None
     preferences = {'model':model}
     while True:
+        navigation = Navigation()
         with reader() as poll:
             while True:
                 sensor = poll()
@@ -602,7 +608,9 @@ def live(model=0):
                 view = live_screen(*dims,sensor,time.clock_gettime(time.CLOCK_MONOTONIC),still)
                 old = draw(view,old,dims!=size)
                 size = dims
-                k = read_key(.032,view).lower()
+                context = 'tune' if sensor.options else 'train' if sensor.target is not None else 'lab'
+                pad_key = navigation.key(sensor,context,time.clock_gettime(time.CLOCK_MONOTONIC))
+                k = read_key(.032,view).lower() or pad_key
                 if k=='blur':
                     preferences = sensor.preference()
                     if sensor.deadline is not None:
@@ -680,6 +688,7 @@ def menu(snapshot, controllers, test=False):
     size, old = None, []
     scan_due, paint_due = time.monotonic()+3, 0
     dirty = True
+    pad = MenuPad()
     try:
         tty.setcbreak(fd, termios.TCSANOW)
         print(ESC+'?1049h'+ESC+'?25l'+ESC+'?1006h'+ESC+'?1000h'+ESC+'?1004h',end='',flush=True)
@@ -710,6 +719,12 @@ def menu(snapshot, controllers, test=False):
             if mode == 'source':
                 dialog = ('Source bottle','Enter a bottle name or leave blank for Steam.\n\n› '+(source or 'Steam')+'▏',
                           'Enter  Review    Esc  Cancel',PURPLE)
+            enabled = focused and not gaming and mode != 'busy' and PAD in info['devices']
+            pad_key = pad.read(enabled, mode)
+            ready = bool(pad.poll and pad.keys.ready)
+            if ready != info.get('pad_ready',False):
+                info['pad_ready'] = ready
+                dirty = True
             animate = focused and not gaming and not paused and mode == 'main'
             if focused and (dirty or dimensions != size or (animate and now >= paint_due)):
                 info['offset'] = offset
@@ -720,7 +735,8 @@ def menu(snapshot, controllers, test=False):
                     if animate:
                         frame = (frame+1)%64
                     paint_due = now+.125
-            k = read_key(max(0, paint_due-time.monotonic()) if focused and (animate or mode == 'busy') else .25,view)
+            wait = max(0, paint_due-time.monotonic()) if focused and (animate or mode == 'busy') else .25
+            k = read_key(min(wait,.025) if pad.poll else wait,view) or pad_key
             if k=='blur':
                 focused = False
                 continue
@@ -757,6 +773,10 @@ def menu(snapshot, controllers, test=False):
                 k = k.lower()
                 if k in ('q','esc'):
                     return
+                if k == '?' and pad_key == '?':
+                    mode = 'notice'
+                    dialog = ('Switch controls', 'Stick / D-pad  Move    L/R  Profile\nB  Select    A  Back    +  Layout\nX  Motion Lab    Y  Model\nL3  Scan    R3  Pause\nLAB   + Train/stop    − Back    R Center\n↑ Level  ↓ View  ← Auto  → Model\nY Input   X Tune   L Peaks   R3 Freeze\nTune with arrows, B to finish','Enter  Back',MINT)
+                    continue
                 if dimensions.columns < 52 or dimensions.lines < 16:
                     continue
                 if k in ('up','k','down','j'):
@@ -777,6 +797,7 @@ def menu(snapshot, controllers, test=False):
                 elif k == 'm':
                     model = (model+1)%len(MODELS)
                 elif k == 'g':
+                    pad.close()
                     try:
                         model = live(model)
                     except ERRORS as error:
@@ -811,14 +832,18 @@ def menu(snapshot, controllers, test=False):
                     desc = 'Quit Steam first. Copy '+(info['wrapper'].split('/')[-1] if info['sika'] else source)+' into a separate test installation. This uses space for a full copy.'
                 if action == 'restore':
                     desc = 'Quit all test apps first. Restore the original DLL and WineBus settings in '+info['bottle']+'. The copy will remain.'
+                if ready:
+                    desc += '  Press + to confirm or A to cancel.'
                 dialog = (profile+'  /  '+title,desc,'Y  Continue    Esc  Cancel',HOT if index==4 else PURPLE)
                 mode = 'confirm'
                 continue
             try:
+                pad.close()
                 job = Job(task_args(action,info,source),action)
                 mode,paint_due = 'busy',0
             except ERRORS as error:
                 mode,dialog = 'notice',('Action stopped',str(error),'Enter  Back',HOT)
     finally:
+        pad.close()
         termios.tcsetattr(fd,termios.TCSADRAIN,saved)
         print(ESC+'?1004l'+ESC+'?1000l'+ESC+'?1006l'+RESET+ESC+'?25h'+ESC+'?1049l',end='',flush=True)

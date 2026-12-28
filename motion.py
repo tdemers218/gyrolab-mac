@@ -43,6 +43,7 @@ class Sensor(Aim):
         self.window = deque()
         self.last = None
         self.buttons = []
+        self.presses = deque(maxlen=16)
         self.sticks = (0,0,0,0)
         self.axes = (0,0,0)
         self.pose = [0.,0.,0.]
@@ -50,12 +51,17 @@ class Sensor(Aim):
         self.lit = {}
         self.peak = [0.,0.,0.]
 
-    def update(self, data, now):
+    def update(self, data, now, nav=False):
         if len(data)!=49 or data[0]!=0x30:
             return
         self.sticks = decode_sticks(data)
         mask = int.from_bytes(data[3:6],'little')
+        previous = self.buttons
         self.buttons = [name for i,name in enumerate(BUTTONS) if name and mask & (1<<i)]
+        self.presses.extend(b for b in self.buttons if b not in previous)
+        if nav:
+            self.last = now
+            return
         self.lit.update({key: now+.10 for key in self.buttons})
         samples = list(struct.iter_unpack('<6h',data[13:]))
         self.accel = any(any(sample[:3]) for sample in samples)
@@ -131,13 +137,13 @@ class Sensor(Aim):
 
 
 @contextmanager
-def reader():
+def reader(nav=False):
     with tempfile.TemporaryDirectory(prefix='gyrolab-') as folder:
         binary = str(Path(folder)/'motion')
         subprocess.run(['/usr/bin/clang',str(Path(__file__).with_suffix('.c')),
                         '-framework','IOKit','-framework','CoreFoundation','-o',binary],
                        check=True, capture_output=True, timeout=30)
-        with subprocess.Popen([binary],stdout=subprocess.PIPE) as proc:
+        with subprocess.Popen([binary, "--nav"] if nav else [binary],stdout=subprocess.PIPE) as proc:
             try:
                 fd = proc.stdout.fileno()
                 os.set_blocking(fd,False)
@@ -158,7 +164,7 @@ def reader():
                         pending.extend(part)
                     while len(pending)>=57:
                         timestamp = struct.unpack_from('=Q',pending)[0] / 1e9
-                        sensor.update(pending[8:57],timestamp)
+                        sensor.update(pending[8:57],timestamp,nav)
                         del pending[:57]
                     if time.clock_gettime(time.CLOCK_MONOTONIC)-(sensor.last or start)>3:
                         raise ValueError('No full reports. Reconnect the controller and retry.')
