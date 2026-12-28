@@ -203,9 +203,9 @@ class Lab:
                 'Bottle changed or already restored')
         return expected
 
-    def launch(self):
+    def launch(self, settings=True):
         self.installed()
-        self.cx('--dll', 'cfgmgr32=n,b', '--no-wait', self.steam, 'steam://open/settings/controller')
+        self.cx('--dll', 'cfgmgr32=n,b', '--no-wait', self.steam, 'steam://open/settings/controller' if settings else 'steam://open/main')
 
     def restore(self):
         expected = self.installed()
@@ -265,14 +265,21 @@ def execute(action, source=None):
     lab = Lab(bottles(), engine())
     if action == 'setup':
         return lab.setup(source)
-    if action == 'launch':
+    if action in ('launch', 'steam', 'check'):
+        if action == 'check':
+            if lab.lab.exists():
+                lab.installed()
+            else:
+                require(pilot(lab.root), 'No installed GyroLab copy')
+            print('Ready: CrossOver / ' + (LAB if lab.lab.exists() else 'GyroLab'))
+            return
         if not lab.lab.exists() and pilot(lab.root):
             env = dict(lab.env, WINEPREFIX=str(lab.root / 'GyroLab'))
             return subprocess.run([str(lab.tools / 'wine'), '--bottle', 'GyroLab',
                                    '--dll', 'cfgmgr32=n,b', '--no-wait', lab.steam,
-                                   'steam://open/settings/controller'], check=True, env=env)
+                                   'steam://open/settings/controller' if action == 'launch' else 'steam://open/main'], check=True, env=env)
         require(lab.lab.exists(), 'Run Build patch and Set up copy first.')
-        return lab.launch()
+        return lab.launch(action == 'launch')
     if action == 'restore':
         require(lab.lab.exists(), 'Restore only manages GyroLab-CLI. Use the pilot rollback script for GyroLab.')
         return lab.restore()
@@ -289,12 +296,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmd = parser.add_subparsers(dest='action')
     cmd.add_parser('doctor', help='print sanitized controller and engine information')
-    cmd.add_parser('build', help='build the patched DLL locally')
+    build_cmd = cmd.add_parser('build', help='build the patched DLL locally')
     setup = cmd.add_parser('setup', help='duplicate a stopped Steam bottle and configure the copy')
     setup.add_argument('source', nargs='?', default='Steam')
     cmd.add_parser('launch', help='launch Steam in ' + LAB)
-    cmd.add_parser('restore', help='undo changes inside ' + LAB)
+    restore_cmd = cmd.add_parser('restore', help='undo changes inside ' + LAB)
+    steam_cmd = cmd.add_parser('steam', help='open Steam directly without the dashboard')
+    steam_cmd.add_argument('--dry-run', action='store_true', help='verify the launcher without starting Steam')
+    cmd.add_parser('wrappers', help='list detected Sikarugir apps locally')
+    for sub in (steam_cmd, setup, build_cmd, restore_cmd):
+        sub.add_argument('--sikarugir', action='store_true', help='use the experimental Wine 10 profile')
+        sub.add_argument('--wrapper', help='path to a supported Sikarugir Steam app')
     args = parser.parse_args()
+    if args.action == 'wrappers':
+        import sikarugir as sk
+        for path in sk.discover():
+            print('Steam candidate' if sk.supported(path) else 'Unsupported', path)
+        return
+    if getattr(args, 'sikarugir', False) or getattr(args, 'wrapper', None):
+        import sikarugir as sk
+        require(getattr(args, 'source', 'Steam') == 'Steam', 'Use --wrapper for Sikarugir')
+        return sk.run(args.action, args.wrapper, replace, getattr(args, 'dry_run', False))
+    if getattr(args, 'dry_run', False):
+        return execute('check')
     if args.action is None:
         if sys.stdin.isatty() and sys.stdout.isatty() and os.getenv('TERM') != 'dumb':
             from dashboard import menu

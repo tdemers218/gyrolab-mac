@@ -15,6 +15,39 @@ Other controllers can share this ID. A matching ID alone doesn't confirm motion 
 
 ![Example dashboard with a Bluetooth controller](dashboard.svg)
 
+## Launch Steam from Raycast, Spotlight or a shell
+
+After setup, run `./install-launchers.sh` from the checkout to install **Steam GyroLab.app** in ~/Applications and link `gyrolab` in ~/.local/bin. Use `./install-launchers.sh --sikarugir` for both shortcuts. Keep the checkout for CLI use. Reinstall the shortcuts after updating the checkout. The apps are compiled locally with Swift and ad-hoc signed. On first launch macOS may ask for access to a removable volume.
+
+Search for **Steam GyroLab** in your launcher or run one of these commands. With other Steam sessions closed, the first two open the CrossOver copy directly. The third selects the experimental Sikarugir copy.
+
+```sh
+gyrolab steam
+open -a "Steam GyroLab"
+gyrolab steam --sikarugir
+```
+
+If ~/.local/bin is outside PATH, use `"$HOME/.local/bin/gyrolab" steam`. Add `--dry-run` to check the selected setup without launching. For Raycast Script Commands, add the [raycast](raycast) directory under Extensions → Script Commands. The app shortcuts also work independently of those scripts. The dashboard command remains `gyrolab`.
+
+## Sikarugir (experimental)
+
+The Wine 10 profile uses a separate source build. It accepts a Steam wrapper only when the engine identifies itself as Sikarugir 10.0 revision 2 and the cfgmgr32, setupapi and WineBus hashes match. Keep the 2C connected over Bluetooth before launch. Exit other Steam sessions and the source wrapper first. Use the build prerequisites below.
+
+```sh
+./gyrolab wrappers
+./gyrolab build --sikarugir
+./gyrolab setup --sikarugir
+./gyrolab steam --sikarugir
+```
+
+Use `--wrapper "/path/to/Steam.app"` instead of `--sikarugir` for an explicit path. Discovery checks common application folders and Sikarugir folders on mounted volumes. Only choose wrappers you trust. The tool creates a private **GyroLab-Steam** prefix beside the wrapper and keeps using that wrapper’s Wine runner and Frameworks. It requires the observed stock DisableHidraw=1 policy and a relative C: drive mapping. Setup takes a full copy and leaves the original untouched. One copy is supported per directory. The copied prefix may include account data, cloud saves and links to shared game files. Do not share it.
+
+After closing the test apps, run `./gyrolab restore --sikarugir` to restore the DLL and registry in the copy. The copy stays on disk. Never mix runners on one prefix. Recheck after wrapper updates. The direct Wine launch does not reproduce every wrapper option, renderer or custom startup command.
+
+**Test status.** The Wine 10 prototype initially returned error 52 for the device interface. With the profile active, interface, node and parent lookups succeeded. Two versions of Steam’s SDL3 library detected accelerometer and gyro and each completed 1,000 stationary gyro reads. Steam loaded the module and matched the Bluetooth parent. Full Steam Input calibration and gameplay on Sikarugir remain unverified. Steam’s graphics query helper also reported a missing SDL2.dll in the test copy. CrossOver remains the only profile with confirmed in-game aiming.
+
+The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s repository](https://github.com/Sikarugir-App/wine/tree/b073859675060c9211fcbccfd90e4e87520dc2c2) as a compatibility build. Its unmodified cfgmgr32 export names, ordinals and forwarded functions matched the installed module. The vendor’s exact downstream build provenance was unavailable. The stock Wine runner is unchanged. The patch implements the missing HID interface listing via SetupAPI and resolves one real HID/WINEBUS pair based on the Bluetooth location reported by macOS. A change of location requires restarting this Steam session.
+
 ## Open the dashboard
 
 Run `./gyrolab` in Terminal. Use ↑ and ↓ or 1–6 to select an action, Enter to run it, R to refresh and Q to quit. The dashboard reads local state on entry and refresh. Choose **Controllers** to get text for an issue. Set `NO_COLOR=1` for a plain display. The commands below work without the dashboard.
