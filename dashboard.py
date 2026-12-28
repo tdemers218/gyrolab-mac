@@ -1,146 +1,469 @@
-"""Dependency-free terminal UI for GyroLab for Mac."""
+"""Full-screen terminal workspace. The renderer has no terminal side effects."""
 import os
 import select
 import shutil
+import subprocess
 import sys
+import tempfile
 import termios
+import textwrap
+import time
 import tty
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
+
+from controller_art import project
 
 ESC = '\033['
 RESET = ESC + '0m'
-BASE, PANEL, NAV = '151924', '202636', '10141e'
-INK, MUTED, TEAL, LIME, CORAL = 'f3f5ff', 'adb8d0', '59e2df', 'c1fa72', 'ff957d'
+BASE, PANEL, NAV, BAR = '10101d', '1c1c30', '161626', '24223c'
+INK, MUTED, DIM = 'f6f4ff', 'bab8d5', '8885ab'
+MINT, PURPLE, HOT, WARN = '5bf5d6', 'b7a1ff', 'ff86bd', 'ffd188'
+PAD = ('057E:2009', 'Bluetooth', '5')
+REPORT = 'https://github.com/tdemers218/gyrolab-mac/issues/new?template=controller.yml'
 ITEMS = [
-    ('Launch Steam', 'Start Windows Steam with Bluetooth support.', 'launch'),
-    ('Controllers', 'Scan connected gamepads and show their public IDs.', 'doctor'),
-    ('Build patch', 'Download verified sources and compile the Windows DLL.', 'build'),
-    ('Set up copy', 'Copy a stopped Steam bottle. Only the new copy changes.', 'setup'),
-    ('Restore', 'Restore the DLL and WineBus settings in GyroLab-CLI.', 'restore'),
-    ('Contribute', 'Get the project URL and controller report instructions.', 'report'),
+    ('Launch Steam', 'Open Steam with the gyro patch.', 'steam'),
+    ('Controllers', 'Inspect connected gamepads and their HID usage.', 'doctor'),
+    ('Build patch', 'Download verified sources and compile a local module.', 'build'),
+    ('Set up copy', 'Create a separate Steam installation for testing.', 'setup'),
+    ('Restore', 'Restore the original module and WineBus settings in the test copy.', 'restore'),
+    ('Contribute', 'Open a controller report on GitHub. Nothing is sent automatically.', 'report'),
 ]
+ICONS = ('▶', '◈', '◆', '✚', '↶', '↗')
+ROOT = Path(__file__).resolve().parent
+ERRORS = (ValueError, OSError, subprocess.SubprocessError)
 
 
-def rgb(code, value):
-    return ESC + str(code) + ';2;' + ';'.join(str(i) for i in bytes.fromhex(value)) + 'm'
+@lru_cache(maxsize=512)
+def style(fg, bg, bold):
+    def color(code, value):
+        return ESC + str(code) + ';2;' + ';'.join(map(str, bytes.fromhex(value))) + 'm'
+    return RESET + color(38, fg) + color(48, bg) + (ESC + '1m' if bold else '')
 
 
-def block(text, width, fg=INK, bg=BASE, bold=False):
-    # Only render trusted strings. Clamp wide characters by terminal cells.
-    out = ''
-    remaining = width
-    for c in text:
-        if not c.isprintable():
-            continue
-        n = 2 if unicodedata.east_asian_width(c) in ('W', 'F') else 1
-        if n > remaining:
-            break
-        out += c
-        remaining -= n
-    plain = out + ' ' * remaining
-    if 'NO_COLOR' in os.environ:
-        return plain
-    return rgb(48, bg) + rgb(38, fg) + (ESC + '1m' if bold else '') + plain + RESET
+def clean(value):
+    return ''.join(c for c in str(value) if c.isprintable() and not unicodedata.combining(c))
 
 
-def render(width, height, selected, info):
-    if width < 64 or height < 18:
-        return 'GyroLab • Enlarge to 64 × 18 or press Q to quit.'
-    w = min(width - 1, 102)
-    left = 21
-    right = w - left
-    rows = []
-    def row(s):
-        rows.append(s)
-    def pair(a, b='', color=MUTED):
-        row(block(a, left, MUTED, NAV) + block('   ' + b, right, color))
-    row(block('  ▄██████▄   G Y R O L A B', w-16, TEAL, NAV, True)
-        + block('MAC  /  v0.1   ', 16, MUTED, NAV))
-    row(block('  ▀╋▀▀▀••▀   CrossOver controller manager', w, MUTED, NAV))
-    row(block('', w))
-    pair('  WORKSPACE', 'BLUETOOTH   /   SWITCH INPUT', TEAL)
+class Screen:
+    def __init__(self, width, height):
+        self.w = max(1, width - 1)
+        self.h = max(1, height)
+        self.lines = [[(' ', INK, BASE, False)] * self.w for _ in range(self.h)]
+
+    def put(self, x, y, text, fg=INK, bg=BASE, bold=False, limit=None):
+        if not 0 <= y < self.h or x < 0:
+            return
+        end = min(self.w, x + limit) if limit is not None else self.w
+        for c in clean(text):
+            n = 2 if unicodedata.east_asian_width(c) in ('W', 'F') else 1
+            if x+n > end:
+                break
+            self.lines[y][x] = (c, fg, bg, bold)
+            if n == 2:
+                self.lines[y][x+1] = ('', fg, bg, bold)
+            x += n
+
+    def fill(self, x, y, w, h, bg):
+        for row in range(max(0,y), min(y+h,self.h)):
+            self.lines[row][x:x+w] = [(' ', INK, bg, False)] * w
+
+    def encode(self):
+        plain = 'NO_COLOR' in os.environ
+        lines = []
+        for line in self.lines:
+            parts, prev = [], None
+            for c, fg, bg, bold in line:
+                attr = (fg,bg,bold)
+                if c == ' ' and prev and prev[1] == bg:
+                    attr = prev
+                if not plain and attr != prev:
+                    parts.append(style(*attr))
+                prev = attr
+                parts.append(c)
+            lines.append(''.join(parts) + ('' if plain else RESET))
+        return '\n'.join(lines)
+
+
+def readiness(info, selected):
+    module = info['module']
+    installed = module in ('Installed', 'Pilot installed')
+    if selected in (1,5):
+        return ''
+    if module in ('Unsupported engine', 'No wrapper', 'Multiple wrappers', 'Check installation'):
+        return info.get('reason') or 'Check the selected installation before continuing.'
+    if selected == 0 and not installed:
+        return 'Select 4 to set up a copy.' if module == 'Built locally' else 'Select 3 to build the patch first.'
+    if selected == 3 and info.get('copy'):
+        return 'A test copy already exists. Setup will never overwrite it.'
+    if selected == 3 and not info.get('built', module == 'Built locally'):
+        return 'Select 3 to build the patch first.'
+    if selected == 4 and module == 'Pilot installed':
+        return 'Use the original pilot rollback script for this installation.'
+    if selected == 4 and not installed:
+        return 'There is no installed test copy to restore.'
+    if selected == 3 or (selected == 0 and info.get('sika')):
+        if PAD not in info['devices']:
+            return 'Connect a Switch controller over Bluetooth first.'
+    return ''
+
+
+def layout(width, height, selected, info, frame=0, paused=False, dialog=None):
+    s = Screen(width,height)
+    w,h = s.w,s.h
+    if w < 51 or h < 16:
+        s.put(0,0,'GyroLab   /   Resize to 52 × 16', MINT)
+        s.put(0,1,'Q  Quit', MUTED)
+        return s
+    tight = h < 22
+    left = max(19, min(32, w//4))
+    top = 2 if tight else 3
+    foot = h - (1 if tight else 3)
+    end = foot - 1
+    sep = 2 if w < 75 else 3
+    sika = info.get('sika',False)
     devices = info['devices']
-    target = ('057E:2009', 'Bluetooth', '5') in devices
-    summary = [
-        ('', MUTED),
-        ('●  Switch HID detected' if target else '○  Waiting for Switch HID', LIME if target else CORAL),
-        ('', MUTED),
-        ('CrossOver    ' + info['engine'], INK),
-        ('Module       ' + info['module'], INK),
-        ('Bottle       ' + info['bottle'], INK),
-    ]
-    for i, (title, _, _) in enumerate(ITEMS):
-        active = i == selected
-        label = (' ▸ ' if active else '   ') + str(i+1) + '  ' + title
-        text, color = summary[i]
-        row(block(label, left, NAV if active else INK, TEAL if active else NAV, active)
-            + block('   ' + text, right, color, BASE, i == 1))
-    pair('', '')
-    pair('  DEVICES  /  %02d' % len(devices), 'VID:PID      TRANSPORT     USAGE', TEAL)
-    capacity = max(1, min(5, height - 17))
-    for vid, bus, usage in devices[:capacity]:
-        pair('', f'{vid}    {bus:<14}1/{usage}', INK)
-    if not devices:
-        pair('', 'Connect a controller to begin.')
-    if height >= 22:
-        row(block('', w))
-    title, description, _ = ITEMS[selected]
-    row(block('  ENTER  ' + title, w, LIME, PANEL, True))
-    if len(description) + 2 > w:
-        description = description[:w-4] + '…'
-    row(block('  ' + description, w, INK, PANEL))
-    row(block('  ↑↓ Move    1–6 Select    R Refresh    Q Quit', w, MUTED, NAV))
-    return '\n'.join(rows)
+    found = PAD in devices
+    title, desc, action = ITEMS[selected]
+    accent = HOT if selected == 4 else MINT
+    s.fill(0,0,w,top,BAR)
+    line = 0 if tight else 1
+    s.put(2,line,'◈  GYROLAB', INK, BAR, True)
+    if w >= 85:
+        s.put(14,line,'/  MAC',PURPLE,BAR)
+    x = left + 1
+    for i,name in enumerate(('CrossOver','Sikarugir')):
+        active = i == sika
+        s.put(x,line,('▸ ' if active else '  ')+name+' ',BASE if active else MUTED,
+              PURPLE if active else BAR,active)
+        x += 13
+    if w >= 74:
+        status = '● Bluetooth' if found else ('● USB' if devices else '○ No device')
+        if not found and devices:
+            status = '● HID device'
+        s.put(w-len(status)-3,line,status,MINT if found else WARN,BAR,True)
+    s.fill(0,top,left,foot-top,NAV)
+    roomy = h >= 28
+    y = top + (1 if h >= 20 else 0)
+    for idx,(label,_,_) in enumerate(ITEMS):
+        if idx in (0,2,5):
+            if idx and not tight:
+                y += 1
+            s.put(2,y,{0:'PLAY',2:'INSTALLATION',5:'COMMUNITY'}[idx],DIM,NAV,True)
+            y += 1
+        active = idx == selected
+        bg = PURPLE if active else NAV
+        s.fill(1,y,left-2,1,bg)
+        s.put(1,y,'▸' if active else ' ',BASE,bg,True)
+        s.put(2,y,str(idx+1),BASE if active else DIM,bg)
+        if left >= 23:
+            s.put(5,y,ICONS[idx],BASE if active else PURPLE,bg,True)
+        s.put(7 if left >= 23 else 4,y,label,BASE if active else INK,bg,active)
+        y += 2 if roomy else 1
+    if y <= end-3:
+        s.put(2,end-3,'QUICK LAUNCH',DIM,NAV,True)
+        s.put(2,end-2,'gyrolab steam',MUTED,NAV,limit=left-3)
+        s.put(2,end-1,'  --sikarugir' if sika else '',PURPLE,NAV,limit=left-3)
+    right = w-left
+    # A separate hardware pane appears when both columns have enough space.
+    split = right >= 74
+    art_x = left + (right*47//100 if split else 0)
+    aw = w-art_x
+    ah = foot-top if split else max(5,foot-top-(8 if tight else 9))
+    ah -= 2
+    if ah >= 5:
+        for a,b,ch,c in project(aw,ah,frame):
+            s.put(art_x+a,top+b,ch,c)
+        if aw >= 52 and ah >= 10:
+            for a,b,ch in [(2,1,'╭'),(aw-4,1,'╮'),(2,ah-2,'╰'),(aw-4,ah-2,'╯')]:
+                s.put(art_x+a,top+b,ch,'514c78')
+            if paused:
+                s.put(art_x+5,top+1,'Ⅱ',MUTED)
+    dev = PAD if found else (devices[0] if devices else None)
+    detail = (dev[0]+'  ·  '+dev[1]+'  ·  HID 1/'+dev[2]) if dev else 'Connect a controller'
+    dy = top+ah
+    s.put(art_x+max(1,(aw-len(detail))//2),dy,detail,MINT if found else WARN,limit=aw-1)
+    x = left+sep
+    cw = (art_x if split else w) - x - sep
+    row = top+1 if split else dy+1
+    if split:
+        s.put(x,row,'PROFILE    /    '+('EXPERIMENTAL' if sika else 'CROSSOVER'),PURPLE,BASE,True)
+        row += 2
+    warning = readiness(info, selected)
+    if selected == 1:
+        s.put(x,row,f'GAMEPADS    /    {len(devices):02}',PURPLE,BASE,True)
+        row += 1
+        offset = info.get('offset',0)
+        for vid,bus,usage in devices[offset:offset+max(0,end-row-1)]:
+            s.put(x,row,f'{vid}   {bus:<10}  1/{usage}',INK,limit=cw)
+            row += 1
+        if not devices:
+            s.put(x,row,'Scan repeats automatically.',MUTED,limit=cw)
+    else:
+        if not tight or split:
+            s.put(x,row,info['bottle'],INK,BASE,True,limit=cw)
+            row += 1
+        s.put(x,row,info['module']+'  ·  '+info['engine'],PURPLE,limit=cw)
+        row += 1
+        if split or (not tight and h>=24):
+            row += 1
+        if selected == 0:
+            desc = 'Quit other Steam sessions before switching profiles.' if sika else 'Open Windows Steam with Bluetooth gyro support.'
+        message = info.get('error') or warning or desc
+        for part in textwrap.wrap(clean(message),cw)[:max(0,end-row-1)]:
+            s.put(x,row,part,WARN if warning or info.get('error') else MUTED)
+            row += 1
+        if split and end-row >= 6:
+            s.put(x,row+2,'CONTROLLER',DIM,BASE,True)
+            s.put(x,row+3,'Switch HID detected' if found else 'Waiting for Switch HID',MINT if found else WARN)
+            s.put(x,row+4,'Gyro needs an in-game test.',MUTED)
+    s.fill(x,end-1,cw,1,accent if not warning else BAR)
+    s.put(x+1,end-1,'ENTER  '+title,BASE if not warning else WARN,accent if not warning else BAR,True,limit=cw-1)
+    s.fill(0,foot,w,h-foot,BAR)
+    keys = '↑↓ Move   Tab Profile   P Art   ? Help   Q Quit'
+    if w>=78:
+        keys = '↑↓ Move    1–6 Select    Tab Profile    R Scan    P '+('Play' if paused else 'Pause')+'    ? Help    Q Quit'
+    s.put(2,foot if tight else foot+1,keys,MUTED,BAR,limit=w-2)
+    if dialog:
+        overlay(s, dialog)
+    return s
 
 
-def key():
+def render(width,height,selected,info,**kwargs):
+    return layout(width,height,selected,info,**kwargs).encode()
+
+
+def overlay(s, dialog):
+    title, body, hint, color = dialog
+    width = min(s.w-4, max(48, s.w*2//3))
+    lines = []
+    for line in body.split('\n'):
+        lines.extend(textwrap.wrap(clean(line), width-6) or [''])
+    lines = lines[:s.h-8]
+    height = len(lines)+6
+    x,y = (s.w-width)//2,(s.h-height)//2
+    s.fill(x-1,y-1,width+2,height+2,BASE)
+    s.fill(x,y,width,height,PANEL)
+    s.put(x,y,'━'*width,color,PANEL)
+    s.put(x+3,y+1,title,color,PANEL,True,limit=width-6)
+    for i,line in enumerate(lines):
+        s.put(x+3,y+3+i,line,INK,PANEL,limit=width-6)
+    s.put(x+3,y+height-2,hint,color,PANEL,True,limit=width-5)
+
+
+def read_key(timeout):
     fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
+    if not select.select([fd], [], [], timeout)[0]:
+        return ''
+    ch = os.read(fd, 1)
+    if not ch or ch == b'\x04':
+        raise EOFError
+    if ch == b'\x1b':
+        if select.select([fd], [], [], .035)[0]:
+            ch += os.read(fd, 1)
+            if ch in (b'\x1b[', b'\x1bO'):
+                while len(ch)<10 and select.select([fd], [], [], .035)[0]:
+                    ch += os.read(fd, 1)
+                    if 64 <= ch[-1] <= 126:
+                        break
+        return {b'A':'up', b'B':'down', b'C':'right', b'D':'left'}.get(ch[-1:], 'esc')
+    if ch in (b'\r', b'\n'):
+        return 'enter'
+    if ch in (b'\x7f', b'\x08'):
+        return 'back'
+    if ch == b'\t':
+        return 'tab'
+    return ch.decode('ascii','ignore')
+
+
+def reduced_motion():
+    if 'GYROLAB_REDUCE_MOTION' in os.environ:
+        return os.environ['GYROLAB_REDUCE_MOTION'] != '0'
+    if sys.platform == 'darwin':
+        result = subprocess.run(['defaults','read','com.apple.universalaccess','reduceMotion'],
+                                capture_output=True, text=True)
+        return result.stdout.strip() == '1'
+    return False
+
+
+def draw(view, old, resized):
+    lines = view.encode().split('\n')
+    parts = [ESC+'2J'] if resized else []
+    for i,line in enumerate(lines):
+        if resized or i >= len(old) or line != old[i]:
+            parts.extend((ESC+str(i+1)+';1H',line))
+    if parts:
+        sys.stdout.write(''.join(parts))
+        sys.stdout.flush()
+    return lines
+
+
+def task_args(action, info, source):
+    if action == 'report':
+        return ['/usr/bin/open',REPORT]
+    args = [sys.executable, str(ROOT / 'gyrolab'), action]
+    if info.get('sika'):
+        args += ['--wrapper', info['wrapper']]
+    elif action == 'setup':
+        args.append(source)
+    return args
+
+
+class Job:
+    def __init__(self, args, action):
+        self.action = action
+        self.start = time.monotonic()
+        self.log = tempfile.TemporaryFile()
+        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=self.log,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+
+    def status(self):
+        elapsed = int(time.monotonic()-self.start)
+        if self.proc.poll() is None:
+            spin = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[int(time.monotonic()*10)%10]
+            note = {'steam':'Starting Windows Steam', 'build':'Checking sources and compiling Wine',
+                    'setup':'Copying Steam and configuring the test copy',
+                    'restore':'Verifying backups and restoring settings', 'report':'Opening GitHub'}[self.action]
+            return (spin+'  '+note, f'Elapsed  {elapsed//60:02d}:{elapsed%60:02d}', 'Please keep this window open.', PURPLE)
+        try:
+            if self.proc.returncode:
+                size = os.fstat(self.log.fileno()).st_size
+                text = os.pread(self.log.fileno(),4096,max(0,size-4096)).decode(errors='replace')
+                msg = next((line for line in reversed(text.splitlines()) if line.strip()), 'Operation failed.')
+                if 'timed out' in msg:
+                    msg = 'Quit Steam and all apps in the test copy, then try again.'
+                return ('Action stopped',msg,'Enter  Back',HOT)
+            msg = {'steam':'Steam launch requested. Check the Steam window.',
+                   'setup':'Your test copy is ready. Choose Launch Steam.',
+                   'build':'Build complete. Choose Set up copy to install.',
+                   'restore':'The original settings and module were restored.',
+                   'report':'The controller report form opened in your browser.'}[self.action]
+            return ('✓  Done',msg,'Enter  Back',MINT)
+        finally:
+            self.log.close()
+
+
+def menu(snapshot, controllers):
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    index = frame = offset = 0
+    paused = reduced_motion()
+    info = snapshot(False)
+    mode, dialog, job, source = 'main', None, None, ''
+    size, old = None, []
+    scan_due, paint_due = time.monotonic()+3, 0
+    dirty = True
     try:
         tty.setcbreak(fd, termios.TCSANOW)
-        ch = os.read(fd, 1)
-        if ch == b'\x1b' and select.select([fd], [], [], 0.1)[0]:
-            ch += os.read(fd, 2)
-        return ch
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old)
-
-
-def menu(snapshot, run):
-    index = 0
-    while True:
-        info = snapshot()
-        print(ESC + '?1049h' + ESC + '?25l', end='', flush=True)
-        try:
-            while True:
-                w, h = shutil.get_terminal_size()
-                print(ESC + 'H' + ESC + '2J' + render(w, h, index, info), end='', flush=True)
-                k = key()
-                if k in (b'q', b'Q', b'\x04', b'\x1b'):
-                    return
-                if k in (b'r', b'R'):
-                    info = snapshot()
-                elif k in (b'j', b'\x1b[B', b'\t'):
-                    index = (index + 1) % len(ITEMS)
-                elif k in (b'k', b'\x1b[A'):
-                    index = (index - 1) % len(ITEMS)
-                elif k in [bytes([n]) for n in range(49, 55)]:
-                    index = int(k) - 1
-                elif k in (b'\r', b'\n') and w >= 64 and h >= 18:
-                    break
-        finally:
-            print(RESET + ESC + '?25h' + ESC + '?1049l', end='', flush=True)
-        title, description, action = ITEMS[index]
-        print('\nGyroLab  /  ' + title + '\n' + description)
-        if action == 'report':
-            print('https://github.com/tdemers218/gyrolab-mac/issues/new?template=controller.yml')
-            print('Include model, mode, firmware and the Controllers output. Omit raw logs.')
-        else:
-            source = None
-            if action == 'setup':
-                source = input('Source bottle [Steam]  ').strip() or 'Steam'
-            if action == 'restore':
-                if input('Quit all test apps. Type RESTORE to continue  ') != 'RESTORE':
+        print(ESC+'?1049h'+ESC+'?25l',end='',flush=True)
+        while True:
+            now = time.monotonic()
+            dimensions = shutil.get_terminal_size()
+            if now >= scan_due and mode == 'main':
+                try:
+                    devices = controllers()
+                    if devices != info['devices']:
+                        info.update(devices=devices)
+                        offset, dirty = 0, True
+                except ERRORS:
+                    info.update(devices=[], error='Device scan failed. Press R to retry.')
+                    dirty = True
+                scan_due = now + 3
+            if mode == 'busy' and now >= paint_due:
+                dialog = job.status()
+                if job.proc.returncode is not None:
+                    mode = 'notice'
+                    info = snapshot(info['sika'])
+                dirty = True
+            if mode == 'source':
+                dialog = ('Source bottle','Enter a bottle name or leave blank for Steam.\n\n› '+(source or 'Steam')+'▏',
+                          'Enter  Review    Esc  Cancel',PURPLE)
+            animate = not paused and mode == 'main'
+            if dirty or dimensions != size or (animate and now >= paint_due):
+                info['offset'] = offset
+                view = layout(*dimensions,index,info,frame,paused,dialog)
+                old = draw(view,old,dimensions != size)
+                size, dirty = dimensions,False
+                if now >= paint_due:
+                    if animate:
+                        frame = (frame+1)%64
+                    paint_due = now+.125
+            k = read_key(max(0, paint_due-time.monotonic()) if animate or mode == 'busy' else .25)
+            if not k or mode == 'busy':
+                continue
+            dirty = True
+            if mode == 'notice':
+                dialog, mode = None, 'main'
+                continue
+            if mode == 'source':
+                if k == 'esc':
+                    dialog, mode = None, 'main'
                     continue
-            run(action, source)
-        input('\nPress Enter to return  ')
+                if k == 'back':
+                    source = source[:-1]
+                elif k == 'enter':
+                    source = source.strip() or 'Steam'
+                    mode = 'review'
+                elif len(k)==1 and k.isprintable() and len(source)<70:
+                    source += k
+                if mode != 'review':
+                    continue
+            elif mode == 'confirm':
+                if k == 'esc' or k.lower() in ('n','q'):
+                    dialog,mode = None,'main'
+                    continue
+                if k.lower() != 'y':
+                    continue
+            else:
+                k = k.lower()
+                if k in ('q','esc'):
+                    return
+                if dimensions.columns < 52 or dimensions.lines < 16:
+                    continue
+                if k in ('up','k','down','j'):
+                    index = (index + (-1 if k in ('up','k') else 1)) % len(ITEMS)
+                elif k in ('left','right','tab','r'):
+                    info = snapshot(info['sika'] if k=='r' else not info['sika'])
+                    offset = 0
+                elif k in ('1','2','3','4','5','6'):
+                    index = int(k)-1
+                elif k in ('p',' '):
+                    paused = not paused
+                elif k == '?':
+                    mode = 'notice'
+                    dialog = ('Keyboard shortcuts','↑ ↓   Move between actions\n← →   Switch profile\n1–6   Select an action\nR     Refresh devices and installation\nP     Pause or resume the model\nQ     Close GyroLab','Enter  Back',PURPLE)
+                elif k == 'enter':
+                    warning = readiness(info,index)
+                    if warning:
+                        mode,dialog = 'notice',('Before you continue',warning,'Enter  Back',WARN)
+                    elif index == 1:
+                        offset = (offset+1) % max(1,len(info['devices']))
+                        if len(info['devices']) <= 1:
+                            info = snapshot(info['sika'])
+                    elif index == 3 and not info['sika']:
+                        source,mode = '','source'
+                    elif index in (2,3,4):
+                        mode = 'review'
+                    else:
+                        mode = 'run'
+                if mode not in ('review','run'):
+                    continue
+            title,desc,action = ITEMS[index]
+            if mode == 'review':
+                profile = 'Sikarugir' if info['sika'] else 'CrossOver'
+                if action == 'setup':
+                    desc = 'Quit Steam first. Copy '+(info['wrapper'].split('/')[-1] if info['sika'] else source)+' into a separate test installation. This uses space for a full copy.'
+                if action == 'restore':
+                    desc = 'Quit all test apps first. Restore the original DLL and WineBus settings in '+info['bottle']+'. The copy will remain.'
+                dialog = (profile+'  /  '+title,desc,'Y  Continue    Esc  Cancel',HOT if index==4 else PURPLE)
+                mode = 'confirm'
+                continue
+            try:
+                job = Job(task_args(action,info,source),action)
+                mode,paint_due = 'busy',0
+            except ERRORS as error:
+                mode,dialog = 'notice',('Action stopped',str(error),'Enter  Back',HOT)
+    finally:
+        termios.tcsetattr(fd,termios.TCSADRAIN,saved)
+        print(RESET+ESC+'?25h'+ESC+'?1049l',end='',flush=True)

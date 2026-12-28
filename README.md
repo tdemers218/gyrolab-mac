@@ -13,7 +13,7 @@ Use Bluetooth gyro aiming in Windows Steam through CrossOver on macOS. GyroLab b
 
 Other controllers can share this ID. A matching ID alone doesn't confirm motion support. Pro 3, other Switch controllers, Linux and other CrossOver builds are untested. This does not affect GeForce NOW or native Steam for Mac.
 
-![Example dashboard with a Bluetooth controller](dashboard.svg)
+![Example dashboard with a Bluetooth controller](dashboard.gif)
 
 ## Launch Steam from Raycast, Spotlight or a shell
 
@@ -50,7 +50,14 @@ The [Wine 10 patch](sikarugir.patch) uses the [Wine 10.0 tag in Sikarugir’s re
 
 ## Open the dashboard
 
-Run `./gyrolab` in Terminal. Use ↑ and ↓ or 1–6 to select an action, Enter to run it, R to refresh and Q to quit. The dashboard reads local state on entry and refresh. Choose **Controllers** to get text for an issue. Set `NO_COLOR=1` for a plain display. The commands below work without the dashboard.
+Run `./gyrolab` in Terminal. Resize the window while it runs. Wide terminals show the controller alongside the selected action, and smaller windows stack them. The rotating dot model is decorative. It does not track physical motion.
+
+- Use ↑ ↓ or 1–6 to select an action and Enter to run it. Build, setup and restore ask for confirmation.
+- Use Tab or ← → to switch between CrossOver and experimental Sikarugir.
+- Devices refresh every three seconds. Press R to rescan the installation too. Choose **Controllers** to inspect HID identifiers.
+- Press P to pause or resume the model, ? for help and Q to quit.
+
+The dashboard needs at least 52 columns and 16 rows. It checks macOS Reduce Motion on startup. Use `GYROLAB_REDUCE_MOTION=1 ./gyrolab` for a still model or `NO_COLOR=1 ./gyrolab` for plain text. The commands below also work independently.
 
 ## Check a controller
 

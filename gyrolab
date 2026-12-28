@@ -231,29 +231,53 @@ def pilot(root):
             and digest(dll) == '183ebb6078de2f8406607cb494e76af046f6f4a0c732b53557b187c34a6239a5')
 
 
-def snapshot():
-    info = dict(devices=controllers(), engine='Not installed', module='Build needed',
-                bottle='No CLI copy')
-    if app():
-        info['engine'] = version(app())
+def snapshot(sika=False):
+    info = dict(devices=[], engine='Not installed', module='Build needed',
+                bottle='No CLI copy', sika=sika, copy=False, built=False)
     try:
+        info['devices'] = controllers()
+    except (OSError, subprocess.SubprocessError):
+        info['error'] = 'Device scan failed. Press R to retry.'
+    try:
+        if sika:
+            import sikarugir as sk
+            profiles = [p for p in sk.discover() if sk.supported(p)]
+            if len(profiles) != 1:
+                info.update(module='No wrapper' if not profiles else 'Multiple wrappers',
+                            reason='Use gyrolab wrappers to find supported apps. Select one with --wrapper PATH.')
+                return info
+            path = profiles[0]
+            target = path.parent / 'GyroLab-Steam'
+            info.update(engine='Wine 10.0 r2', wrapper=str(path), copy=target.exists(),
+                        built=(sk.CACHE / 'cfgmgr32.dll').is_file())
+            if target.exists():
+                state = target / '.gyrolab'
+                info.update(bottle=target.name, module='Check installation')
+                if ((state / 'wrapper').read_text() == str(path)
+                        and digest(target / 'drive_c/windows/system32/cfgmgr32.dll') == (state / 'hash').read_text().strip()
+                        and digest(state / 'original.dll') == sk.STOCK):
+                    info['module'] = 'Installed'
+            elif info['built']:
+                info['module'] = 'Built locally'
+            return info
+        if app():
+            info['engine'] = version(app())
+        info.update(module='Unsupported engine', reason='Requires CrossOver ' + BUILD)
         tools = engine()
-    except (ValueError, OSError):
-        info['module'] = 'Unsupported engine'
-        return info
-    try:
+        info.update(module='Check installation', reason='Check the configured CrossOver bottle directory.')
         lab = Lab(bottles(), tools)
-        if lab.lab.exists():
+        info.pop('reason')
+        info.update(copy=lab.lab.exists(), built=(CACHE / 'cfgmgr32.dll').is_file())
+        if info['copy']:
             info['bottle'] = LAB
-            info['module'] = 'Check installation'
             lab.installed()
             info['module'] = 'Installed'
         elif pilot(lab.root):
             info.update(bottle='GyroLab', module='Pilot installed')
-        elif (CACHE / 'cfgmgr32.dll').is_file():
-            info['module'] = 'Built locally'
-    except (ValueError, OSError):
-        pass
+        else:
+            info['module'] = 'Built locally' if info['built'] else 'Build needed'
+    except (ValueError, OSError, KeyError, plistlib.InvalidFileException):
+        info.setdefault('reason', 'Check the module and backup in your test copy.')
     return info
 
 
@@ -283,13 +307,6 @@ def execute(action, source=None):
     if action == 'restore':
         require(lab.lab.exists(), 'Restore only manages GyroLab-CLI. Use the pilot rollback script for GyroLab.')
         return lab.restore()
-
-
-def interactive(action, source):
-    try:
-        execute(action, source)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print('GyroLab stopped:', exc)
 
 
 def main():
@@ -322,7 +339,7 @@ def main():
     if args.action is None:
         if sys.stdin.isatty() and sys.stdout.isatty() and os.getenv('TERM') != 'dumb':
             from dashboard import menu
-            return menu(snapshot, interactive)
+            return menu(snapshot, controllers)
         return doctor()
     execute(args.action, getattr(args, 'source', None))
 
